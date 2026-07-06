@@ -1,0 +1,120 @@
+import { browser, expect } from "@wdio/globals";
+import { describe, it, beforeEach } from "mocha";
+import { obsidianPage } from "wdio-obsidian-service";
+
+/**
+ * End-to-end smoke test.
+ *
+ * Verifies the full plugin behavior against a real Obsidian binary: opt-in
+ * detection via frontmatter, done-block detection, and the actual file write
+ * that moves the block under `## Done`.
+ *
+ * The test uses `app.vault.modify` to simulate the user editing the file
+ * (which is what checkbox toggles and the Tasks-plugin done-date writes
+ * ultimately do). We assert on file content after the plugin's debounced
+ * pass has run.
+ */
+describe("done-task plugin end-to-end", function () {
+	beforeEach(async function () {
+		// Reset the vault to its on-disk state so each test starts clean.
+		await obsidianPage.resetVault("test-vault");
+	});
+
+	it("moves a completed root task under ## Done in an opted-in note", async function () {
+		// Overwrite Daily.md with a minimal reproducer, then wait for the
+		// plugin's 800 ms debounce + a small margin to elapse.
+		const initial = [
+			"---",
+			"done-task: true",
+			"---",
+			"",
+			"- [ ] a",
+			"- [x] b \u2705 2026-07-06",
+			"",
+		].join("\n");
+
+		await browser.executeObsidian(async ({ app }, path, body) => {
+			const file = app.vault.getAbstractFileByPath(path);
+			if (file && "extension" in file) {
+				await app.vault.modify(file as any, body);
+			} else {
+				await app.vault.create(path, body);
+			}
+		}, "Daily.md", initial);
+
+		await browser.pause(1500); // debounce (800ms) + margin
+
+		const after = await browser.executeObsidian(async ({ app }, path) => {
+			const file = app.vault.getAbstractFileByPath(path);
+			if (!file || !("extension" in file)) return null;
+			return await app.vault.read(file as any);
+		}, "Daily.md");
+
+		expect(after).toContain("## Done");
+		expect(after).toContain("- [x] b \u2705 2026-07-06");
+		// The pending task must remain above the ## Done heading.
+		const doneIdx = (after ?? "").indexOf("## Done");
+		const pendingIdx = (after ?? "").indexOf("- [ ] a");
+		expect(pendingIdx).toBeGreaterThanOrEqual(0);
+		expect(pendingIdx).toBeLessThan(doneIdx);
+	});
+
+	it("does not modify a note without the done-task frontmatter flag", async function () {
+		const original = [
+			"# Not Opted In",
+			"",
+			"- [ ] do this",
+			"- [x] this is done but should stay put",
+			"- [x] this too",
+			"",
+		].join("\n");
+
+		await browser.executeObsidian(async ({ app }, path, body) => {
+			const file = app.vault.getAbstractFileByPath(path);
+			if (file && "extension" in file) {
+				await app.vault.modify(file as any, body);
+			}
+		}, "Not Opted In.md", original);
+
+		await browser.pause(1500);
+
+		const after = await browser.executeObsidian(async ({ app }, path) => {
+			const file = app.vault.getAbstractFileByPath(path);
+			if (!file || !("extension" in file)) return null;
+			return await app.vault.read(file as any);
+		}, "Not Opted In.md");
+
+		expect(after).toBe(original);
+	});
+
+	it("respects nested-task rule: parent with an unchecked child is left in place", async function () {
+		const body = [
+			"---",
+			"done-task: true",
+			"---",
+			"",
+			"- [x] parent",
+			"  - [ ] child",
+			"",
+		].join("\n");
+
+		await browser.executeObsidian(async ({ app }, path, content) => {
+			const existing = app.vault.getAbstractFileByPath(path);
+			if (existing && "extension" in existing) {
+				await app.vault.modify(existing as any, content);
+			} else {
+				await app.vault.create(path, content);
+			}
+		}, "NestedUndone.md", body);
+
+		await browser.pause(1500);
+
+		const after = await browser.executeObsidian(async ({ app }, path) => {
+			const file = app.vault.getAbstractFileByPath(path);
+			if (!file || !("extension" in file)) return null;
+			return await app.vault.read(file as any);
+		}, "NestedUndone.md");
+
+		expect(after).toBe(body);
+	});
+});
