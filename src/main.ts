@@ -44,18 +44,31 @@ export default class DoneTaskPlugin extends Plugin {
 		);
 
 		this.addCommand({
-			id: "process-active-file",
-			name: "Move done tasks in active file now",
+			id: "move-done-tasks-in-active-file",
+			name: "Move done tasks in active file",
 			checkCallback: (checking: boolean) => {
-				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-				const file = view?.file;
+				const file = this.activeMarkdownFile();
 				if (!file) return false;
-				if (!checking) {
-					void this.processFile(file, { force: true });
-				}
+				if (!checking) void this.processFile(file, { force: true });
 				return true;
 			},
 		});
+
+		this.addCommand({
+			id: "move-done-tasks-in-active-file-dry-run",
+			name: "Move done tasks in active file (dry-run)",
+			checkCallback: (checking: boolean) => {
+				const file = this.activeMarkdownFile();
+				if (!file) return false;
+				if (!checking) void this.dryRunActiveFile(file);
+				return true;
+			},
+		});
+	}
+
+	private activeMarkdownFile(): TFile | null {
+		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+		return view?.file ?? null;
 	}
 
 	onunload(): void {
@@ -126,6 +139,44 @@ export default class DoneTaskPlugin extends Plugin {
 			console.error("[done-task] failed to process", file.path, err);
 			new Notice(`Done Task: failed to process ${file.path} (see console)`);
 		}
+	}
+
+	private async dryRunActiveFile(file: TFile): Promise<void> {
+		try {
+			const original = await this.app.vault.read(file);
+			const result = moveDoneTasks(original);
+			const dryPath = this.dryRunPathFor(file);
+
+			const existing = this.app.vault.getAbstractFileByPath(dryPath);
+			if (existing instanceof TFile) {
+				await this.app.vault.modify(existing, result.content);
+			} else {
+				await this.app.vault.create(dryPath, result.content);
+			}
+
+			const dryFile = this.app.vault.getAbstractFileByPath(dryPath);
+			if (dryFile instanceof TFile) {
+				await this.app.workspace.getLeaf(true).openFile(dryFile);
+			}
+
+			if (result.changed) {
+				new Notice(
+					`Done Task dry-run: ${result.movedBlockCount} block${result.movedBlockCount === 1 ? "" : "s"} would move (see ${dryPath})`,
+				);
+			} else {
+				new Notice(`Done Task dry-run: no changes needed (see ${dryPath})`);
+			}
+		} catch (err) {
+			console.error("[done-task] dry-run failed", file.path, err);
+			new Notice(`Done Task dry-run failed for ${file.path} (see console)`);
+		}
+	}
+
+	private dryRunPathFor(file: TFile): string {
+		const parent = file.parent?.path ?? "";
+		const stem = file.basename;
+		const name = `${stem}_dryrun.md`;
+		return parent && parent !== "/" ? `${parent}/${name}` : name;
 	}
 
 	private hasOptInFlag(cache: CachedMetadata | null): boolean {

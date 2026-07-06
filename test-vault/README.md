@@ -10,6 +10,7 @@ try the Done Task plugin against realistic notes.
 - **`Recurring.md`** — a recurring task line pair that the Obsidian Tasks plugin
   would produce; verifies only the `[x]` line moves.
 - **`With Done Section.md`** — already has a `## Done` heading with prior entries.
+- **`Sectioned.md`** — tasks live under `# Journal` / `## Dailies` / `## Weekly` / `### Reviews`; verifies each moved block keeps its full heading path under `## Done`.
 - **`Not Opted In.md`** — no frontmatter flag; the plugin must leave this alone.
 
 ## Plugins installed

@@ -22,7 +22,39 @@ export const LIST_LINE_RE = /^(\s*)([-*+])\s+/;
 export const DONE_HEADING_RE = /^## +Done\s*$/i;
 
 /** Any ATX heading (`#`, `##`, `###`, ...). */
-export const ANY_HEADING_RE = /^#{1,6} +\S/;
+export const ANY_HEADING_RE = /^(#{1,6}) +\S.*$/;
+
+export function getHeadingLevel(line: string): number {
+	const match = line.match(ANY_HEADING_RE);
+	if (!match) return 0;
+	return (match[1] ?? "").length;
+}
+
+/**
+ * Compute the heading path (shallowest-first) that lexically contains the line
+ * at `atIdx`. Walks backwards, taking the closest previous heading of every
+ * level strictly shallower than any already recorded. The `## Done` marker is
+ * skipped so we never duplicate our own section header when preserving context.
+ *
+ * Example: for a task line following `# Journal` then `## Dailies` then
+ * `### Morning`, returns `["# Journal", "## Dailies", "### Morning"]` (trimmed).
+ */
+export function computeHeadingPath(lines: string[], atIdx: number): string[] {
+	const path: string[] = [];
+	let deepestSoFar = 7;
+	for (let i = atIdx - 1; i >= 0; i--) {
+		const raw = lines[i] ?? "";
+		const level = getHeadingLevel(raw);
+		if (level === 0) continue;
+		if (level < deepestSoFar) {
+			deepestSoFar = level;
+			if (!DONE_HEADING_RE.test(raw)) {
+				path.unshift(raw.replace(/\s+$/, ""));
+			}
+		}
+	}
+	return path;
+}
 
 /** Compute visual indent of a line's leading whitespace. Tab = 4 columns. */
 export function getIndent(line: string): number {

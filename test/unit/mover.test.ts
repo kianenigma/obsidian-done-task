@@ -48,7 +48,7 @@ describe("hasDoneTaskFlag", () => {
 });
 
 describe("moveDoneTasks — S1 happy path", () => {
-	it("moves a single completed root task under a new ## Done heading at EOF", () => {
+	it("moves a single completed root task, preserving the H1 heading path", () => {
 		const input = md(
 			"---",
 			"done-task: true",
@@ -72,6 +72,7 @@ describe("moveDoneTasks — S1 happy path", () => {
 				"",
 				"## Done",
 				"",
+				"# Today",
 				"- [x] finished",
 			),
 		);
@@ -134,7 +135,7 @@ describe("moveDoneTasks — S4 nested with all descendants done", () => {
 });
 
 describe("moveDoneTasks — S5 existing ## Done section", () => {
-	it("prepends new done blocks to the top of the existing ## Done section", () => {
+	it("prepends new done blocks to the top of the existing headless group", () => {
 		const input = md(
 			"- [ ] pending",
 			"- [x] new-done",
@@ -152,7 +153,6 @@ describe("moveDoneTasks — S5 existing ## Done section", () => {
 				"## Done",
 				"",
 				"- [x] new-done",
-				"",
 				"- [x] older-done",
 			),
 		);
@@ -324,5 +324,206 @@ describe("moveDoneTasks — non-standard status inside block is not treated as d
 		const input = md("- [x] parent", "  - [/] in-progress child");
 		const result = moveDoneTasks(input);
 		expect(result.changed).toBe(false);
+	});
+});
+
+describe("moveDoneTasks — H1 heading path (user's example, first move)", () => {
+	it("moves a task under ## Dailies with the ## Dailies heading duplicated", () => {
+		const input = md(
+			"- [ ] Foo",
+			"- [ ] Bar",
+			"",
+			"## Dailies",
+			"- [x] Baz",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.changed).toBe(true);
+		expect(result.content).toBe(
+			md(
+				"- [ ] Foo",
+				"- [ ] Bar",
+				"",
+				"## Dailies",
+				"",
+				"## Done",
+				"",
+				"## Dailies",
+				"- [x] Baz",
+			),
+		);
+	});
+});
+
+describe("moveDoneTasks — headless + heading-path in the same move", () => {
+	it("puts headless tasks directly under ## Done and heading-path tasks under their duplicated heading", () => {
+		const input = md(
+			"- [x] headless done",
+			"- [ ] pending",
+			"",
+			"## Dailies",
+			"- [x] under-dailies",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.changed).toBe(true);
+		expect(result.content).toBe(
+			md(
+				"- [ ] pending",
+				"",
+				"## Dailies",
+				"",
+				"## Done",
+				"",
+				"- [x] headless done",
+				"",
+				"## Dailies",
+				"- [x] under-dailies",
+			),
+		);
+	});
+});
+
+describe("moveDoneTasks — user's example, second move (following the first)", () => {
+	it("adds a fresh headless task above the pre-existing ## Dailies group under Done", () => {
+		const input = md(
+			"- [ ] Foo",
+			"- [x] Bar",
+			"",
+			"## Dailies",
+			"",
+			"## Done",
+			"",
+			"## Dailies",
+			"- [x] Baz",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.changed).toBe(true);
+		expect(result.content).toBe(
+			md(
+				"- [ ] Foo",
+				"",
+				"## Dailies",
+				"",
+				"## Done",
+				"",
+				"- [x] Bar",
+				"",
+				"## Dailies",
+				"- [x] Baz",
+			),
+		);
+	});
+});
+
+describe("moveDoneTasks — deeply-nested heading path", () => {
+	it("preserves the full H1 > H2 > H3 chain", () => {
+		const input = md(
+			"# Journal",
+			"",
+			"## Dailies",
+			"",
+			"### Morning",
+			"- [x] meditate",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.changed).toBe(true);
+		expect(result.content).toBe(
+			md(
+				"# Journal",
+				"",
+				"## Dailies",
+				"",
+				"### Morning",
+				"",
+				"## Done",
+				"",
+				"# Journal",
+				"## Dailies",
+				"### Morning",
+				"- [x] meditate",
+			),
+		);
+	});
+});
+
+describe("moveDoneTasks — multiple tasks under the same heading are grouped", () => {
+	it("emits a single duplicated heading with both tasks (file order preserved)", () => {
+		const input = md(
+			"## Dailies",
+			"- [x] first",
+			"- [ ] middle",
+			"- [x] last",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.changed).toBe(true);
+		expect(result.content).toBe(
+			md(
+				"## Dailies",
+				"- [ ] middle",
+				"",
+				"## Done",
+				"",
+				"## Dailies",
+				"- [x] first",
+				"- [x] last",
+			),
+		);
+	});
+});
+
+describe("moveDoneTasks — matching pre-existing group in the moved area is appended to", () => {
+	it("prepends new dailies task inside the existing ## Dailies group under Done", () => {
+		const input = md(
+			"## Dailies",
+			"- [x] newly-done",
+			"",
+			"## Done",
+			"",
+			"## Dailies",
+			"- [x] previously-done",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.changed).toBe(true);
+		expect(result.content).toBe(
+			md(
+				"## Dailies",
+				"",
+				"## Done",
+				"",
+				"## Dailies",
+				"- [x] newly-done",
+				"- [x] previously-done",
+			),
+		);
+	});
+});
+
+describe("moveDoneTasks — ## Done heading is skipped in the ancestry", () => {
+	it("never duplicates the ## Done marker even when it appears as an ancestor", () => {
+		const input = md(
+			"# Log",
+			"",
+			"## Dailies",
+			"- [x] done-under-dailies",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.content).toContain("# Log");
+		expect(result.content).toContain("## Dailies");
+	});
+});
+
+describe("moveDoneTasks — idempotency with heading paths", () => {
+	it("running twice with heading paths produces the same content on the second run", () => {
+		const input = md(
+			"# Journal",
+			"",
+			"## Dailies",
+			"- [x] a",
+			"- [x] b",
+			"- [ ] c",
+		);
+		const first = moveDoneTasks(input);
+		const second = moveDoneTasks(first.content);
+		expect(second.changed).toBe(false);
+		expect(second.content).toBe(first.content);
 	});
 });

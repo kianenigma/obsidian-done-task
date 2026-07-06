@@ -1,7 +1,8 @@
 # Done Task — Obsidian Plugin
 
 An Obsidian community plugin that **auto-moves completed tasks under a `## Done`
-heading** for any note that opts in via a `done-task: true` frontmatter flag.
+heading** for any note that opts in via a `done-task: true` frontmatter flag —
+preserving the surrounding heading context so archived tasks stay legible.
 
 It is designed to coexist with the [Obsidian Tasks
 plugin](https://github.com/obsidian-tasks-group/obsidian-tasks): when Tasks
@@ -14,11 +15,13 @@ date.
 For every note whose YAML frontmatter contains `done-task: true`, whenever a
 top-level task becomes fully complete (its own checkbox is `[x]` **and** every
 nested sub-task at every depth is also `[x]`), the plugin moves the whole task
-block — the root task plus all its indented descendants — to the top of a
-`## Done` section at the bottom of the file. If no `## Done` heading exists
-yet, one is created. Tasks that are still partly open are left exactly where
-they are, and content already under `## Done` is never re-scanned, so the
-transform is idempotent.
+block — the root task plus all its indented descendants — to a `## Done`
+section at the bottom of the file, **preserving the full chain of ATX headings
+that contained the task**. If a task lived under `# Journal` / `## Dailies`,
+those headings are duplicated under `## Done` and the task lands beneath them;
+if two tasks share a heading path, they group under a single duplicated
+heading. If no `## Done` heading exists yet, one is created. Content already
+under `## Done` is never re-scanned, so the transform is idempotent.
 
 ## Behavior spec
 
@@ -39,6 +42,12 @@ transform is idempotent.
 | Tab-indented lists | Treated as one indent level per tab. |
 | Task status is `[X]` (capital) | Treated as done. |
 | Task status is `[/]`, `[-]`, `[>]`, ... | **Not treated as done** (matches Tasks-plugin default behavior). |
+| Task lives under `## Dailies` | Move includes a duplicated `## Dailies` heading; the task sits beneath it inside the `## Done` area. |
+| Task lives under nested headings (`# H1` → `## H2` → `### H3`) | Full path is duplicated in-order, at original levels, under `## Done`. |
+| Two tasks share the same heading path | Grouped under a single duplicated heading (file order preserved). |
+| A duplicated group already exists in the moved area from a prior run | New tasks are prepended into that existing group, not into a new one. |
+| Task is at the top of the file (no heading above it) | Moved directly beneath `## Done` with no duplicated heading (the "headless" group). |
+| Any ancestor heading happens to be `## Done` | Skipped in the duplicated path (we never duplicate our own marker). |
 | Running the plugin twice on the same file | Second run is a no-op — the transform is idempotent. |
 
 ## Install into your own vault
@@ -148,11 +157,85 @@ That is the only opt-in. Either the boolean `true` or the string `"true"` is
 accepted. Any other value (including `false` or the property being absent) is
 a hard no — the plugin will not touch the file.
 
-There is also a manual command in the command palette:
+There are also two manual commands in the command palette (bound to whatever
+shortcut you assign in Settings → Hotkeys):
 
-- **Done Task: Move done tasks in active file now** — runs the transform on
-  the currently-active file regardless of frontmatter (useful for ad-hoc
-  archives).
+- **Done Task: Move done tasks in active file** — runs the transform on the
+  currently-active file **regardless of the `done-task` frontmatter flag**.
+  Useful for ad-hoc archives or one-off cleanups.
+
+- **Done Task: Move done tasks in active file (dry-run)** — same transform,
+  but writes the result to a sibling file named `{stem}_dryrun.md` (overwrites
+  if it already exists) and opens it in a new leaf so you can eyeball the diff
+  before committing. The original file is never touched.
+
+### Heading-context example
+
+Given this note:
+
+```markdown
+---
+done-task: true
+---
+
+# Journal
+
+- [ ] top-level pending
+- [x] top-level done
+
+## Dailies
+
+- [ ] read a paper
+- [x] 30 min walk ✅ 2026-07-06
+
+## Weekly
+
+### Reviews
+
+- [x] retro notes ✅ 2026-07-06
+- [ ] plan next sprint
+```
+
+After the plugin runs you get:
+
+```markdown
+---
+done-task: true
+---
+
+# Journal
+
+- [ ] top-level pending
+
+## Dailies
+
+- [ ] read a paper
+
+## Weekly
+
+### Reviews
+
+- [ ] plan next sprint
+
+## Done
+
+# Journal
+- [x] top-level done
+
+# Journal
+## Dailies
+- [x] 30 min walk ✅ 2026-07-06
+
+# Journal
+## Weekly
+### Reviews
+- [x] retro notes ✅ 2026-07-06
+```
+
+Each moved block carries its full heading path (shallowest-first), so you can
+always tell at a glance where an archived task originally lived. Tasks that
+share a heading path — e.g. two done items both under `## Dailies` — collapse
+into a single duplicated `## Dailies` group instead of repeating the heading.
 
 ## Testing this repo
 
@@ -160,7 +243,7 @@ Two layers of tests ship with the plugin:
 
 ### Unit tests (fast, always runs)
 
-24 scenario tests exercise the pure `moveDoneTasks(content)` transform:
+32 scenario tests exercise the pure `moveDoneTasks(content)` transform:
 
 ```bash
 npm run test:unit
@@ -170,8 +253,11 @@ The scenarios cover: happy path, no-op, nested with an undone child, nested
 all-done at multiple depths, existing `## Done` heading, missing `## Done`,
 preserved Tasks-plugin done-date, recurring `🔁` pattern, idempotency, tab
 indentation, capital `[X]`, non-task list parent, multiple blocks in one pass,
-blocks under `## Done` never re-scanned, blank lines inside a block, and
-non-standard status characters.
+blocks under `## Done` never re-scanned, blank lines inside a block,
+non-standard status characters, single-level heading preservation, deeply
+nested heading paths (H1 → H2 → H3), heading-group deduplication, matching
+existing groups in the moved area, and the `## Done` heading being skipped in
+ancestry.
 
 ### End-to-end tests (real Obsidian, opt-in)
 
