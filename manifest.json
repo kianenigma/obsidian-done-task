@@ -1,7 +1,7 @@
 {
 	"id": "done-task",
 	"name": "Done Task",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"minAppVersion": "1.4.0",
 	"description": "Automatically move completed tasks, with their subtasks and heading context, under a Done heading in notes that opt in via frontmatter. Works alongside the Tasks plugin.",
 	"author": "Kian Paimani",
