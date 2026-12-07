@@ -217,12 +217,19 @@ scripts/         # Install-into-vault and QA helpers
 
 ### Releasing
 
-1. `npm version patch` (or `minor` / `major`). This updates `package.json`,
-   `manifest.json` and `versions.json`, commits, and creates a tag without a
-   `v` prefix.
-2. `git push --follow-tags`. The **Release** workflow lints, tests, builds and
-   opens a **draft** GitHub release with `main.js` and `manifest.json`.
+1. On an up-to-date `main`, run `npm run release -- patch` (or `minor`,
+   `major`, or an exact `x.y.z`). This updates `package.json`,
+   `package-lock.json`, `manifest.json` and `versions.json`, commits them, and
+   creates a tag without a `v` prefix. It works even with npm's
+   `ignore-scripts` turned on, unlike plain `npm version`.
+2. Push the commit and the tag with the command it prints, e.g.
+   `git push origin main 0.2.2`. The **Release** workflow checks the versions,
+   lints, tests, builds and opens a **draft** GitHub release with `main.js` and
+   `manifest.json`.
 3. Review and publish the draft release.
+
+CI fails on any push where these version files disagree
+(`npm run check-versions`).
 
 </details>
 

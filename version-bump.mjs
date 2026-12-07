@@ -1,14 +1,21 @@
-// Run by `npm version <patch|minor|major>`: copies the new package.json version
-// into manifest.json and records its minAppVersion in versions.json.
+// Copies package.json's version into manifest.json and records its
+// minAppVersion in versions.json. Run by `npm version` (as the "version"
+// lifecycle script) and by `npm run release`.
 import { readFileSync, writeFileSync } from "node:fs";
 
-const targetVersion = process.env.npm_package_version;
-if (!targetVersion) throw new Error("run this via `npm version`");
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const writeJson = (path, data) =>
+	writeFileSync(path, JSON.stringify(data, null, "\t") + "\n");
 
-const manifest = JSON.parse(readFileSync("manifest.json", "utf8"));
+const targetVersion =
+	process.env.npm_package_version ?? readJson("package.json").version;
+
+const manifest = readJson("manifest.json");
 manifest.version = targetVersion;
-writeFileSync("manifest.json", JSON.stringify(manifest, null, "\t") + "\n");
+writeJson("manifest.json", manifest);
 
-const versions = JSON.parse(readFileSync("versions.json", "utf8"));
+const versions = readJson("versions.json");
 versions[targetVersion] = manifest.minAppVersion;
-writeFileSync("versions.json", JSON.stringify(versions, null, "\t") + "\n");
+writeJson("versions.json", versions);
+
+console.log(`manifest.json and versions.json set to ${targetVersion}`);
