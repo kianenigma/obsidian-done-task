@@ -298,6 +298,16 @@ function mergeCandidatesIntoArea(
 	}
 }
 
+function isPrefixOfAnotherGroup(g: Group, groups: Group[]): boolean {
+	const key = g.path.map((h) => h.trim());
+	return groups.some(
+		(other) =>
+			other !== g &&
+			other.path.length > key.length &&
+			key.every((h, i) => (other.path[i] ?? "").trim() === h),
+	);
+}
+
 function emitMovedArea(area: { ordered: Group[] }): string[] {
 	const out: string[] = [];
 	for (let i = 0; i < area.ordered.length; i++) {
@@ -308,6 +318,10 @@ function emitMovedArea(area: { ordered: Group[] }): string[] {
 			out.push("");
 			out.push(...g.content);
 		} else {
+			// Re-parsing "# A\n## B\n- task" yields an empty "# A" group that is
+			// only the prefix of "# A / ## B". It is already printed as part of
+			// that group's path, so emitting it again would add a stray heading.
+			if (g.content.length === 0 && isPrefixOfAnotherGroup(g, area.ordered)) continue;
 			out.push("");
 			for (const h of g.path) out.push(h);
 			if (g.content.length > 0) {
