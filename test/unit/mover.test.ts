@@ -619,3 +619,37 @@ describe("moveDoneTasks — archive heading option", () => {
 		expect(second.content.match(/^## Done$/gm)).toHaveLength(1);
 	});
 });
+
+describe("moveDoneTasks — second move under a nested heading path", () => {
+	it("does not leave an empty parent heading behind in the archive", () => {
+		const start = md("# Week 49", "", "## Work", "", "- [ ] b", "- [x] a");
+		const first = moveDoneTasks(start);
+		expect(first.content).toBe(
+			md("# Week 49", "", "## Work", "", "- [ ] b", "", "## Done", "", "# Week 49", "## Work", "- [x] a"),
+		);
+		const second = moveDoneTasks(first.content.replace("- [ ] b", "- [x] b"));
+		expect(second.content).toBe(
+			md("# Week 49", "", "## Work", "", "## Done", "", "# Week 49", "## Work", "- [x] b", "- [x] a"),
+		);
+		expect(moveDoneTasks(second.content).changed).toBe(false);
+	});
+
+	it("keeps a parent group that has its own tasks", () => {
+		const input = md(
+			"# Week 49",
+			"- [x] top",
+			"## Work",
+			"- [x] nested",
+		);
+		const once = moveDoneTasks(input);
+		const twice = moveDoneTasks(once.content.replace("## Done", "- [x] new\n\n## Done"));
+		expect(twice.content).toBe(
+			md("# Week 49", "## Work", "", "## Done", "", "# Week 49", "- [x] top", "", "# Week 49", "## Work", "- [x] new", "- [x] nested"),
+		);
+	});
+
+	it("keeps a user-written empty heading in the archive that is not a prefix of another group", () => {
+		const input = md("- [x] a", "", "## Done", "", "### Notes");
+		expect(moveDoneTasks(input).content).toContain("### Notes");
+	});
+});
