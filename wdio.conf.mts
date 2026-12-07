@@ -12,6 +12,11 @@ const versions = await parseObsidianVersions(
 	{ cacheDir },
 );
 
+// In CI, print the resolved versions so the workflow can key its download cache on them.
+if (env.CI) {
+	console.log("obsidian-cache-key:", JSON.stringify(versions));
+}
+
 export const config: WebdriverIO.Config = {
 	runner: "local",
 	framework: "mocha",

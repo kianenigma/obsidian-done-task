@@ -117,4 +117,45 @@ describe("done-task plugin end-to-end", function () {
 
 		expect(after).toBe(body);
 	});
+
+	it("runs the manual command on a note without the opt-in flag", async function () {
+		const body = ["# Manual", "", "- [ ] keep", "- [x] archive me", ""].join("\n");
+
+		const after = await browser.executeObsidian(async ({ app }, path, content) => {
+			const existing = app.vault.getAbstractFileByPath(path);
+			const file =
+				existing && "extension" in existing
+					? existing
+					: await app.vault.create(path, content);
+			await app.vault.modify(file as any, content);
+			await app.workspace.getLeaf(true).openFile(file as any);
+			(app as any).commands.executeCommandById("done-task:move-done-tasks-in-active-file");
+			await new Promise((r) => setTimeout(r, 500));
+			return await app.vault.read(file as any);
+		}, "Manual.md", body);
+
+		expect(after).toBe(["# Manual", "", "- [ ] keep", "", "## Done", "", "# Manual", "- [x] archive me", ""].join("\n"));
+	});
+
+	it("renders the settings tab", async function () {
+		const text = await browser.executeObsidian(async ({ app }) => {
+			const setting = (app as any).setting;
+			setting.open();
+			setting.openTabById("done-task");
+			await new Promise((r) => setTimeout(r, 300));
+			const content = (setting.activeTab?.containerEl as HTMLElement | undefined)?.textContent ?? "";
+			setting.close();
+			return content;
+		});
+
+		for (const name of [
+			"Opt-in frontmatter key",
+			"Archive heading",
+			"Process automatically on edit",
+			"Debounce delay (ms)",
+			"Show notice when tasks move",
+		]) {
+			expect(text).toContain(name);
+		}
+	});
 });

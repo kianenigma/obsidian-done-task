@@ -1,6 +1,7 @@
 import {
 	debounce,
 	MarkdownView,
+	normalizePath,
 	Notice,
 	Plugin,
 	PluginSettingTab,
@@ -10,9 +11,11 @@ import {
 	type App,
 	type CachedMetadata,
 	type Debouncer,
+	type SettingDefinitionItem,
 } from "obsidian";
 
 import { DEFAULT_DONE_HEADING, moveDoneTasks } from "./mover";
+import { isValidDoneHeading } from "./parser";
 
 /**
  * User-configurable settings. Every default here reproduces the plugin's
@@ -162,11 +165,13 @@ export default class DoneTaskPlugin extends Plugin {
 
 			if (movedCount > 0) {
 				this.markSelfWrite(file.path);
-				if (this.settings.showNotice) {
+				if (this.settings.showNotice || opts.force) {
 					new Notice(
 						`Done Task: moved ${movedCount} completed task${movedCount > 1 ? "s" : ""} under ${this.settings.doneHeading}`,
 					);
 				}
+			} else if (opts.force) {
+				new Notice("Done Task: no completed tasks to move");
 			}
 		} catch (err) {
 			console.error("[done-task] failed to process", file.path, err);
@@ -183,16 +188,14 @@ export default class DoneTaskPlugin extends Plugin {
 			const dryPath = this.dryRunPathFor(file);
 
 			const existing = this.app.vault.getAbstractFileByPath(dryPath);
+			let dryFile: TFile;
 			if (existing instanceof TFile) {
-				await this.app.vault.modify(existing, result.content);
+				await this.app.vault.process(existing, () => result.content);
+				dryFile = existing;
 			} else {
-				await this.app.vault.create(dryPath, result.content);
+				dryFile = await this.app.vault.create(dryPath, result.content);
 			}
-
-			const dryFile = this.app.vault.getAbstractFileByPath(dryPath);
-			if (dryFile instanceof TFile) {
-				await this.app.workspace.getLeaf(true).openFile(dryFile);
-			}
+			await this.app.workspace.getLeaf("tab").openFile(dryFile);
 
 			if (result.changed) {
 				new Notice(
@@ -209,9 +212,8 @@ export default class DoneTaskPlugin extends Plugin {
 
 	private dryRunPathFor(file: TFile): string {
 		const parent = file.parent?.path ?? "";
-		const stem = file.basename;
-		const name = `${stem}_dryrun.md`;
-		return parent && parent !== "/" ? `${parent}/${name}` : name;
+		const name = `${file.basename}_dryrun.md`;
+		return normalizePath(parent && parent !== "/" ? `${parent}/${name}` : name);
 	}
 
 	private hasOptInFlag(cache: CachedMetadata | null): boolean {
@@ -227,11 +229,49 @@ export default class DoneTaskPlugin extends Plugin {
 	// ------------------------------------------------------------- settings io
 
 	async loadSettings(): Promise<void> {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			(await this.loadData()) as Partial<DoneTaskSettings> | null,
-		);
+		const stored = (await this.loadData()) as Partial<DoneTaskSettings> | null;
+		const merged: DoneTaskSettings = Object.assign({}, DEFAULT_SETTINGS, stored);
+		for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof DoneTaskSettings)[]) {
+			this.applySetting(key, merged[key]);
+		}
+	}
+
+	/**
+	 * Validate and store one setting value. Invalid input falls back to the
+	 * default, so a bad value in `data.json` or the settings UI can never break
+	 * processing.
+	 */
+	applySetting(key: keyof DoneTaskSettings, value: unknown): void {
+		const s = this.settings;
+		switch (key) {
+			case "optInKey":
+				s.optInKey =
+					typeof value === "string" && value.trim()
+						? value.trim()
+						: DEFAULT_SETTINGS.optInKey;
+				break;
+			case "doneHeading":
+				s.doneHeading =
+					typeof value === "string" && isValidDoneHeading(value)
+						? value.trim()
+						: DEFAULT_SETTINGS.doneHeading;
+				break;
+			case "debounceMs": {
+				const n = typeof value === "number" ? value : Number(value);
+				s.debounceMs =
+					Number.isFinite(n) && n >= 0 ? Math.round(n) : DEFAULT_SETTINGS.debounceMs;
+				break;
+			}
+			case "autoProcess":
+			case "showNotice":
+				s[key] = typeof value === "boolean" ? value : DEFAULT_SETTINGS[key];
+				break;
+		}
+	}
+
+	async updateSetting(key: keyof DoneTaskSettings, value: unknown): Promise<void> {
+		this.applySetting(key, value);
+		await this.saveSettings();
 	}
 
 	async saveSettings(): Promise<void> {
@@ -260,6 +300,29 @@ export default class DoneTaskPlugin extends Plugin {
 	}
 }
 
+const SETTING_TEXT = {
+	optInKey: {
+		name: "Opt-in frontmatter key",
+		desc: "A note is processed only when its frontmatter sets this key to true.",
+	},
+	doneHeading: {
+		name: "Archive heading",
+		desc: 'Completed tasks are collected under this heading, for example "## Done" or "### Archive".',
+	},
+	autoProcess: {
+		name: "Process automatically on edit",
+		desc: 'When on, done tasks move as you edit. When off, use the "Move done tasks in active file" command.',
+	},
+	debounceMs: {
+		name: "Debounce delay (ms)",
+		desc: "How long to wait after an edit settles before moving tasks. Gives the Tasks plugin time to stamp its done-date.",
+	},
+	showNotice: {
+		name: "Show notice when tasks move",
+		desc: "Display a brief notification each time completed tasks are archived automatically.",
+	},
+} satisfies Record<keyof DoneTaskSettings, { name: string; desc: string }>;
+
 class DoneTaskSettingTab extends PluginSettingTab {
 	constructor(
 		app: App,
@@ -268,87 +331,103 @@ class DoneTaskSettingTab extends PluginSettingTab {
 		super(app, plugin);
 	}
 
+	/** Declarative settings (Obsidian 1.13+): rendered by the app and searchable. */
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		return [
+			{
+				...SETTING_TEXT.optInKey,
+				control: {
+					type: "text",
+					key: "optInKey",
+					placeholder: DEFAULT_SETTINGS.optInKey,
+					validate: (v: string) => (v.trim() ? undefined : "Enter a frontmatter key."),
+				},
+			},
+			{
+				...SETTING_TEXT.doneHeading,
+				control: {
+					type: "text",
+					key: "doneHeading",
+					placeholder: DEFAULT_SETTINGS.doneHeading,
+					validate: (v: string) =>
+						isValidDoneHeading(v)
+							? undefined
+							: 'Use a Markdown heading starting with 1-6 "#", for example "## Done".',
+				},
+			},
+			{
+				...SETTING_TEXT.autoProcess,
+				control: { type: "toggle", key: "autoProcess" },
+			},
+			{
+				...SETTING_TEXT.debounceMs,
+				control: {
+					type: "number",
+					key: "debounceMs",
+					placeholder: String(DEFAULT_SETTINGS.debounceMs),
+					min: 0,
+					step: 50,
+					validate: (v: number) =>
+						Number.isFinite(v) && v >= 0 ? undefined : "Enter 0 or a positive number.",
+				},
+			},
+			{
+				...SETTING_TEXT.showNotice,
+				control: { type: "toggle", key: "showNotice" },
+			},
+		];
+	}
+
+	getControlValue(key: string): unknown {
+		return this.plugin.settings[key as keyof DoneTaskSettings];
+	}
+
+	async setControlValue(key: string, value: unknown): Promise<void> {
+		if (!(key in DEFAULT_SETTINGS)) return;
+		await this.plugin.updateSetting(key as keyof DoneTaskSettings, value);
+	}
+
+	/** Imperative fallback for Obsidian versions before 1.13. */
 	display(): void {
 		const { containerEl } = this;
 		containerEl.empty();
 
-		new Setting(containerEl)
-			.setName("Opt-in frontmatter key")
-			.setDesc(
-				"A note is processed only when its frontmatter sets this key to true.",
-			)
-			.addText((text) =>
-				text
-					.setPlaceholder(DEFAULT_SETTINGS.optInKey)
-					.setValue(this.plugin.settings.optInKey)
-					.onChange(async (value) => {
-						this.plugin.settings.optInKey =
-							value.trim() || DEFAULT_SETTINGS.optInKey;
-						await this.plugin.saveSettings();
+		const text = (key: "optInKey" | "doneHeading") =>
+			new Setting(containerEl)
+				.setName(SETTING_TEXT[key].name)
+				.setDesc(SETTING_TEXT[key].desc)
+				.addText((t) =>
+					t
+						.setPlaceholder(DEFAULT_SETTINGS[key])
+						.setValue(this.plugin.settings[key])
+						.onChange(async (value) => {
+							await this.plugin.updateSetting(key, value);
+						}),
+				);
+		const toggle = (key: "autoProcess" | "showNotice") =>
+			new Setting(containerEl)
+				.setName(SETTING_TEXT[key].name)
+				.setDesc(SETTING_TEXT[key].desc)
+				.addToggle((t) =>
+					t.setValue(this.plugin.settings[key]).onChange(async (value) => {
+						await this.plugin.updateSetting(key, value);
 					}),
-			);
+				);
 
+		text("optInKey");
+		text("doneHeading");
+		toggle("autoProcess");
 		new Setting(containerEl)
-			.setName("Archive heading")
-			.setDesc(
-				"Completed tasks are collected under this heading (e.g. \"## Done\", \"### Archive\").",
-			)
-			.addText((text) =>
-				text
-					.setPlaceholder(DEFAULT_SETTINGS.doneHeading)
-					.setValue(this.plugin.settings.doneHeading)
-					.onChange(async (value) => {
-						this.plugin.settings.doneHeading =
-							value.trim() || DEFAULT_SETTINGS.doneHeading;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName("Process automatically on edit")
-			.setDesc(
-				"When on, done tasks move as you edit. When off, use the \"Move done tasks in active file\" command.",
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.autoProcess)
-					.onChange(async (value) => {
-						this.plugin.settings.autoProcess = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName("Debounce delay (ms)")
-			.setDesc(
-				"How long to wait after an edit settles before moving tasks. Gives the Tasks plugin time to stamp its done-date.",
-			)
-			.addText((text) =>
-				text
+			.setName(SETTING_TEXT.debounceMs.name)
+			.setDesc(SETTING_TEXT.debounceMs.desc)
+			.addText((t) =>
+				t
 					.setPlaceholder(String(DEFAULT_SETTINGS.debounceMs))
 					.setValue(String(this.plugin.settings.debounceMs))
 					.onChange(async (value) => {
-						const parsed = Number.parseInt(value, 10);
-						this.plugin.settings.debounceMs =
-							Number.isFinite(parsed) && parsed >= 0
-								? parsed
-								: DEFAULT_SETTINGS.debounceMs;
-						await this.plugin.saveSettings();
+						await this.plugin.updateSetting("debounceMs", Number.parseInt(value, 10));
 					}),
 			);
-
-		new Setting(containerEl)
-			.setName("Show notice when tasks move")
-			.setDesc(
-				"Display a brief notification each time completed tasks are archived.",
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.showNotice)
-					.onChange(async (value) => {
-						this.plugin.settings.showNotice = value;
-						await this.plugin.saveSettings();
-					}),
-			);
+		toggle("showNotice");
 	}
 }

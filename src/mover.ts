@@ -35,14 +35,21 @@
  *     for new candidates, guaranteeing idempotency.
  *
  *  8. Frontmatter is preserved verbatim.
+ *
+ *  9. Lines inside fenced code blocks are literal text: they are never task
+ *     candidates, never headings, and never the archive marker.
+ *
+ * 10. CRLF files are processed as LF and written back as CRLF.
  */
 
 import {
 	buildDoneHeadingRe,
+	computeCodeFenceMask,
 	computeHeadingPath,
 	getHeadingLevel,
 	getIndent,
 	isBlank,
+	isValidDoneHeading,
 	parseTaskLine,
 	splitFrontmatter,
 } from "./parser";
@@ -80,18 +87,27 @@ interface Group {
 
 // ---------------------------------------------------------------- utilities --
 
-function findDoneHeading(lines: string[], doneHeadingRe: RegExp): number {
+function findDoneHeading(
+	lines: string[],
+	doneHeadingRe: RegExp,
+	inCodeFence: boolean[],
+): number {
 	for (let i = 0; i < lines.length; i++) {
+		if (inCodeFence[i]) continue;
 		if (doneHeadingRe.test(lines[i] ?? "")) return i;
 	}
 	return -1;
 }
 
-function findLogicalParent(lines: string[], taskIdx: number): number {
+function findLogicalParent(
+	lines: string[],
+	taskIdx: number,
+	inCodeFence: boolean[],
+): number {
 	const target = getIndent(lines[taskIdx] ?? "");
 	for (let i = taskIdx - 1; i >= 0; i--) {
 		const line = lines[i] ?? "";
-		if (isBlank(line)) continue;
+		if (isBlank(line) || inCodeFence[i]) continue;
 		if (getIndent(line) < target) return i;
 	}
 	return -1;
@@ -109,8 +125,14 @@ function extractBlockSpan(lines: string[], rootIdx: number): BlockSpan {
 	return { start: rootIdx, end };
 }
 
-function isBlockDone(lines: string[], start: number, end: number): boolean {
+function isBlockDone(
+	lines: string[],
+	start: number,
+	end: number,
+	inCodeFence: boolean[],
+): boolean {
 	for (let i = start; i <= end; i++) {
+		if (inCodeFence[i]) continue;
 		const t = parseTaskLine(lines[i] ?? "");
 		if (t && !t.isDone) return false;
 	}
@@ -162,16 +184,17 @@ function joinBodyLines(lines: string[], endsWithNewline: boolean): string {
 function findCandidateBlocks(
 	preLines: string[],
 	doneHeadingRe: RegExp,
+	inCodeFence: boolean[],
 ): CandidateBlock[] {
 	const out: CandidateBlock[] = [];
 	let i = 0;
 	while (i < preLines.length) {
-		const task = parseTaskLine(preLines[i] ?? "");
+		const task = inCodeFence[i] ? null : parseTaskLine(preLines[i] ?? "");
 		if (!task) {
 			i += 1;
 			continue;
 		}
-		const parentIdx = findLogicalParent(preLines, i);
+		const parentIdx = findLogicalParent(preLines, i, inCodeFence);
 		const parentIsTask =
 			parentIdx >= 0 && parseTaskLine(preLines[parentIdx] ?? "") !== null;
 		if (parentIsTask) {
@@ -179,10 +202,10 @@ function findCandidateBlocks(
 			continue;
 		}
 		const span = extractBlockSpan(preLines, i);
-		if (task.isDone && isBlockDone(preLines, span.start, span.end)) {
+		if (task.isDone && isBlockDone(preLines, span.start, span.end, inCodeFence)) {
 			out.push({
 				span,
-				path: computeHeadingPath(preLines, i, doneHeadingRe),
+				path: computeHeadingPath(preLines, i, doneHeadingRe, inCodeFence),
 				lines: preLines.slice(span.start, span.end + 1),
 			});
 			i = span.end + 1;
@@ -206,7 +229,10 @@ function exciseBlocks(lines: string[], spans: BlockSpan[]): string[] {
 
 // ----------------------------------------------------------- moved-area model
 
-function parseMovedArea(lines: string[]): { ordered: Group[]; byKey: Map<string, Group> } {
+function parseMovedArea(
+	lines: string[],
+	inCodeFence: boolean[],
+): { ordered: Group[]; byKey: Map<string, Group> } {
 	const headless: Group = { path: [], key: pathKey([]), content: [] };
 	const ordered: Group[] = [headless];
 	const byKey = new Map<string, Group>([[headless.key, headless]]);
@@ -214,8 +240,9 @@ function parseMovedArea(lines: string[]): { ordered: Group[]; byKey: Map<string,
 	const currentPath: string[] = [];
 	let current: Group = headless;
 
-	for (const line of lines) {
-		const level = getHeadingLevel(line);
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i] ?? "";
+		const level = inCodeFence[i] ? 0 : getHeadingLevel(line);
 		if (level > 0) {
 			while (
 				currentPath.length > 0 &&
@@ -297,21 +324,45 @@ export function moveDoneTasks(
 	content: string,
 	options: MoveOptions = {},
 ): MoveResult {
-	const doneHeading = options.doneHeading?.trim() || DEFAULT_DONE_HEADING;
+	// Work on LF internally; write CRLF files back as CRLF.
+	const usesCrlf = content.includes("\r\n");
+	const normalized = usesCrlf ? content.replace(/\r\n/g, "\n") : content;
+	const result = moveDoneTasksLf(normalized, options);
+	if (!result.changed) return { changed: false, content, movedBlockCount: 0 };
+	const out = usesCrlf ? result.content.replace(/\n/g, "\r\n") : result.content;
+	return {
+		changed: out !== content,
+		content: out,
+		movedBlockCount: result.movedBlockCount,
+	};
+}
+
+function moveDoneTasksLf(content: string, options: MoveOptions): MoveResult {
+	// An unusable heading (e.g. "Done" without `#`) could never be found again
+	// on the next run, so it would be re-added every time. Fall back instead.
+	const requested = options.doneHeading?.trim() ?? "";
+	const doneHeading = isValidDoneHeading(requested)
+		? requested
+		: DEFAULT_DONE_HEADING;
 	const doneHeadingRe = buildDoneHeadingRe(doneHeading);
 
 	const { frontmatter, body } = splitFrontmatter(content);
-	const { lines, endsWithNewline } = splitBodyLines(body);
+	const { lines } = splitBodyLines(body);
+	const inCodeFence = computeCodeFenceMask(lines);
 
-	const doneHeadingIdx = findDoneHeading(lines, doneHeadingRe);
+	const doneHeadingIdx = findDoneHeading(lines, doneHeadingRe, inCodeFence);
 	const preLines =
 		doneHeadingIdx >= 0 ? lines.slice(0, doneHeadingIdx) : [...lines];
+	const preMask =
+		doneHeadingIdx >= 0 ? inCodeFence.slice(0, doneHeadingIdx) : inCodeFence;
 	const doneHeadingLine =
 		doneHeadingIdx >= 0 ? lines[doneHeadingIdx] ?? doneHeading : doneHeading;
 	const movedAreaLines =
 		doneHeadingIdx >= 0 ? lines.slice(doneHeadingIdx + 1) : [];
+	const movedAreaMask =
+		doneHeadingIdx >= 0 ? inCodeFence.slice(doneHeadingIdx + 1) : [];
 
-	const candidates = findCandidateBlocks(preLines, doneHeadingRe);
+	const candidates = findCandidateBlocks(preLines, doneHeadingRe, preMask);
 	if (candidates.length === 0) {
 		return { changed: false, content, movedBlockCount: 0 };
 	}
@@ -323,7 +374,7 @@ export function moveDoneTasks(
 		return t;
 	})();
 
-	const area = parseMovedArea(movedAreaLines);
+	const area = parseMovedArea(movedAreaLines, movedAreaMask);
 	mergeCandidatesIntoArea(area, candidates);
 	const emittedArea = emitMovedArea(area);
 
@@ -334,7 +385,8 @@ export function moveDoneTasks(
 	assembled.push(...emittedArea);
 
 	const finalLines = collapseBlankRuns(assembled);
-	const newBody = joinBodyLines(finalLines, endsWithNewline || true);
+	// Always end with a newline: the archive section is the file's tail.
+	const newBody = joinBodyLines(finalLines, true);
 	const newContent = frontmatter + newBody;
 	return {
 		changed: newContent !== content,

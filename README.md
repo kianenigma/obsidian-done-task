@@ -1,14 +1,24 @@
-# Done Task — Obsidian Plugin
+# Done Task
 
-An Obsidian community plugin that **auto-moves completed tasks under a `## Done`
-heading** for any note that opts in via a `done-task: true` frontmatter flag —
-preserving the surrounding heading context so archived tasks stay legible.
+An [Obsidian](https://obsidian.md) plugin that **auto-moves completed tasks
+under a `## Done` heading** in any note that opts in via `done-task: true`
+frontmatter, keeping the headings the task lived under so archived tasks stay
+legible.
 
-It is designed to coexist with the [Obsidian Tasks
+It is designed to coexist with the [Tasks
 plugin](https://github.com/obsidian-tasks-group/obsidian-tasks): when Tasks
 appends a `✅ YYYY-MM-DD` done-date after you tick a checkbox, this plugin
 **waits for that write to settle** and then moves the task, preserving the
 date.
+
+Compared to other "move done tasks" plugins, Done Task:
+
+- only touches notes you opt in, one by one, via frontmatter;
+- moves a task together with all of its nested sub-tasks, and only when the
+  whole tree is complete;
+- copies the task's heading path (`# Journal` → `## Dailies`) into the archive
+  so you can see where it came from;
+- leaves code blocks, recurring-task replacements and partial trees alone.
 
 ## What it does, in one paragraph
 
@@ -22,6 +32,39 @@ those headings are duplicated under `## Done` and the task lands beneath them;
 if two tasks share a heading path, they group under a single duplicated
 heading. If no `## Done` heading exists yet, one is created. Content already
 under `## Done` is never re-scanned, so the transform is idempotent.
+
+## Installation
+
+### From Community plugins
+
+1. Open **Settings → Community plugins** and turn off **Restricted mode** if
+   it is on.
+2. Select **Browse**, search for **Done Task**, then **Install** and
+   **Enable**.
+
+### Manually
+
+1. Download `main.js` and `manifest.json` from the [latest
+   release](https://github.com/kianenigma/obsidian-done-task/releases/latest).
+2. Put them in `<your vault>/.obsidian/plugins/done-task/`.
+3. Reload Obsidian and enable **Done Task** under **Settings → Community
+   plugins**.
+
+## Quick start
+
+Add this frontmatter to a note:
+
+```markdown
+---
+done-task: true
+---
+
+- [ ] not done yet
+- [x] this one is done
+```
+
+Within about a second of your last edit, the completed task moves under a
+fresh `## Done` heading at the bottom of the note.
 
 ## Behavior spec
 
@@ -48,100 +91,10 @@ under `## Done` is never re-scanned, so the transform is idempotent.
 | A duplicated group already exists in the moved area from a prior run | New tasks are prepended into that existing group, not into a new one. |
 | Task is at the top of the file (no heading above it) | Moved directly beneath `## Done` with no duplicated heading (the "headless" group). |
 | Any ancestor heading happens to be `## Done` | Skipped in the duplicated path (we never duplicate our own marker). |
+| Task or heading inside a fenced code block (```` ``` ```` / `~~~`) | Ignored — code blocks are literal text and are never touched. |
+| File uses CRLF line endings | Processed normally; line endings are preserved. |
+| Numbered-list tasks (`1. [x]`) or tasks inside blockquotes/callouts | Not handled — left where they are. |
 | Running the plugin twice on the same file | Second run is a no-op — the transform is idempotent. |
-
-## Install into your own vault
-
-Pick one of the three paths below.
-
-### A. Manual install from a release build (recommended for daily use)
-
-1. Clone this repo and build a release bundle:
-
-    ```bash
-    git clone <this-repo-url> obsidian-done-task
-    cd obsidian-done-task
-    npm install
-    npm run build
-    ```
-
-    This produces `main.js` at the repo root, alongside the checked-in
-    `manifest.json`.
-
-2. Copy the plugin into your vault's plugins directory:
-
-    ```bash
-    node scripts/install-in-vault.mjs ~/path/to/your/vault
-    ```
-
-    The script writes `main.js` + `manifest.json` (+ `styles.css` if you add
-    one) into `<vault>/.obsidian/plugins/done-task/`.
-
-3. Open Obsidian → Settings → **Community plugins** → make sure the browser is
-   ON → find **"Done Task"** in the *Installed plugins* list → toggle it on.
-
-4. Open (or create) a note with this frontmatter:
-
-    ```markdown
-    ---
-    done-task: true
-    ---
-
-    - [ ] not done yet
-    - [x] this one is done
-    ```
-
-    Save the file. Within about a second, the completed task will jump under a
-    fresh `## Done` heading at the bottom of the note.
-
-### B. Live-development install (auto-reload on rebuild)
-
-Use this when you are hacking on the plugin itself and want changes to appear
-in Obsidian without manual reinstalls.
-
-1. Install the [hot-reload
-   plugin](https://github.com/pjeby/hot-reload) into your vault (drop
-   its `main.js` + `manifest.json` into `.obsidian/plugins/hot-reload/`, then
-   enable it in Settings).
-
-2. Symlink this repo directly into the vault:
-
-    ```bash
-    ln -s "$(pwd)" ~/path/to/your/vault/.obsidian/plugins/done-task
-    ```
-
-3. Run the watch build:
-
-    ```bash
-    npm run dev
-    ```
-
-   Every save rebuilds `main.js`; `hot-reload` detects the change and reloads
-   the plugin inside Obsidian.
-
-### C. Try it against the bundled `test-vault/`
-
-The repo ships a `test-vault/` with several realistic sample notes.
-
-```bash
-npm install
-npm run build
-node scripts/install-in-vault.mjs test-vault
-
-# Optional: also install the Obsidian Tasks plugin into the same vault so you
-# can experience the intended coexistence:
-node scripts/install-tasks-into-vault.mjs test-vault
-```
-
-Then in Obsidian: `File → Open vault… → Open folder as vault → pick
-test-vault/`. Enable **Done Task** (and optionally **Tasks**) under Settings →
-Community plugins. Open any of the sample notes:
-
-- `Daily.md` — a mix of pending and completed tasks with `✅` done-dates.
-- `Nested.md` — deep nested trees; only the fully-completed subtree moves.
-- `Recurring.md` — a Tasks-style recurring pair; only the `[x]` line moves.
-- `With Done Section.md` — an existing `## Done` section is prepended to.
-- `Not Opted In.md` — no frontmatter flag; the plugin must leave it alone.
 
 ## Usage — the frontmatter contract
 
@@ -157,12 +110,13 @@ That is the only opt-in. Either the boolean `true` or the string `"true"` is
 accepted. Any other value (including `false` or the property being absent) is
 a hard no — the plugin will not touch the file.
 
-There are also two manual commands in the command palette (bound to whatever
-shortcut you assign in Settings → Hotkeys):
+There are also two manual commands in the command palette (assign hotkeys in
+Settings → Hotkeys if you like):
 
 - **Done Task: Move done tasks in active file** — runs the transform on the
   currently-active file **regardless of the `done-task` frontmatter flag**.
-  Useful for ad-hoc archives or one-off cleanups.
+  Useful for ad-hoc archives or one-off cleanups. Always reports how many
+  tasks moved.
 
 - **Done Task: Move done tasks in active file (dry-run)** — same transform,
   but writes the result to a sibling file named `{stem}_dryrun.md` (overwrites
@@ -237,95 +191,15 @@ always tell at a glance where an archived task originally lived. Tasks that
 share a heading path — e.g. two done items both under `## Dailies` — collapse
 into a single duplicated `## Dailies` group instead of repeating the heading.
 
-## Testing this repo
+## Settings
 
-Two layers of tests ship with the plugin:
-
-### Unit tests (fast, always runs)
-
-32 scenario tests exercise the pure `moveDoneTasks(content)` transform:
-
-```bash
-npm run test:unit
-```
-
-The scenarios cover: happy path, no-op, nested with an undone child, nested
-all-done at multiple depths, existing `## Done` heading, missing `## Done`,
-preserved Tasks-plugin done-date, recurring `🔁` pattern, idempotency, tab
-indentation, capital `[X]`, non-task list parent, multiple blocks in one pass,
-blocks under `## Done` never re-scanned, blank lines inside a block,
-non-standard status characters, single-level heading preservation, deeply
-nested heading paths (H1 → H2 → H3), heading-group deduplication, matching
-existing groups in the moved area, and the `## Done` heading being skipped in
-ancestry.
-
-### End-to-end tests (real Obsidian, opt-in)
-
-Powered by
-[wdio-obsidian-service](https://github.com/jesse-r-s-hines/wdio-obsidian-service),
-which downloads a real Obsidian binary, spins up a sandboxed instance against
-`test-vault/`, installs this plugin into it, and drives it via WebdriverIO.
-
-```bash
-npm run test:e2e
-```
-
-The first run downloads Obsidian (~200 MB) into `.obsidian-cache/`. Subsequent
-runs reuse the cache. On CI, set the `OBSIDIAN_VERSIONS` environment variable
-to pin versions (see `wdio.conf.mts`).
-
-The E2E specs live in `test/e2e/plugin.e2e.ts` and cover: the happy path with
-frontmatter opt-in, the "no opt-in → no change" invariant, and the nested
-"child unchecked → don't move" rule.
-
-### Manual QA against the fixtures
-
-For a fast eyeball diff of what the transform does to each `test-vault/*.md`,
-without spinning up Obsidian:
-
-```bash
-npx tsx scripts/qa-transform.mjs
-```
-
-## Develop from source
-
-```bash
-git clone <this-repo-url> obsidian-done-task
-cd obsidian-done-task
-npm install
-
-# One-shot production build (produces main.js at repo root):
-npm run build
-
-# Watch build for live development:
-npm run dev
-
-# Run unit tests:
-npm run test:unit
-
-# Watch unit tests during a TDD loop:
-npm run test:unit:watch
-```
-
-Layout:
-
-```
-src/
-  main.ts        # Plugin class — event wiring, debounce, opt-in gate, atomic write
-  mover.ts       # Pure transform: moveDoneTasks(content) → { changed, content }
-  parser.ts      # Task-line parsing, frontmatter split, indent measurement
-test/
-  unit/          # Vitest scenario tests for the pure transform
-  e2e/           # WebdriverIO E2E test that exercises the plugin inside Obsidian
-test-vault/      # Sample vault with realistic fixture notes
-scripts/
-  install-in-vault.mjs         # Copy built plugin into any vault
-  install-tasks-into-vault.mjs # Fetch obsidian-tasks-plugin release into a vault
-  qa-transform.mjs             # Diff-print the transform over every fixture
-manifest.json    # Obsidian plugin manifest
-esbuild.config.mjs
-tsconfig.json
-```
+| Setting | Default | What it does |
+|---|---|---|
+| Opt-in frontmatter key | `done-task` | The frontmatter key that must be `true` for a note to be processed. |
+| Archive heading | `## Done` | Heading completed tasks are collected under. Must be a Markdown heading (`#` to `######`), e.g. `### Archive`. |
+| Process automatically on edit | on | Turn off to only move tasks via the command. |
+| Debounce delay (ms) | `800` | How long a note must be quiet before tasks move. |
+| Show notice when tasks move | off | Show a notification after each automatic move. |
 
 ## How the "wait for Tasks plugin" logic works
 
@@ -348,7 +222,75 @@ debounce windows is ignored. Combined with the transform's own idempotency
 (content already under `## Done` is never re-scanned), this guarantees no
 feedback loop.
 
+## Development
+
+```bash
+git clone https://github.com/kianenigma/obsidian-done-task.git
+cd obsidian-done-task
+npm install
+
+npm run dev         # watch build, writes main.js
+npm run build       # type-check + production build
+npm run lint        # ESLint with Obsidian's official plugin rules
+npm run test:unit   # fast unit tests for the pure transform
+npm run test:e2e    # real Obsidian via WebdriverIO (downloads Obsidian on first run)
+```
+
+### Try it in a vault
+
+```bash
+npm run build
+node scripts/install-in-vault.mjs ~/path/to/your/vault   # or: test-vault
+```
+
+This copies `main.js` + `manifest.json` into
+`<vault>/.obsidian/plugins/done-task/`. For live development, symlink the repo
+into `<vault>/.obsidian/plugins/done-task`, run `npm run dev`, and use the
+[Hot Reload](https://github.com/pjeby/hot-reload) plugin.
+
+The bundled `test-vault/` has realistic sample notes (`Daily.md`, `Nested.md`,
+`Recurring.md`, `Sectioned.md`, `With Done Section.md`, `Not Opted In.md`).
+`node scripts/install-tasks-into-vault.mjs test-vault` also installs the Tasks
+plugin there so you can check the coexistence. To eyeball what the transform
+does to each fixture without starting Obsidian:
+
+```bash
+npx tsx scripts/qa-transform.mjs
+```
+
+### Tests
+
+- **Unit tests** (`test/unit/`) exercise the pure `moveDoneTasks(content)`
+  transform: nesting rules, heading paths and grouping, existing/missing
+  `## Done`, Tasks done-dates and recurring tasks, tabs, `[X]`, non-done
+  statuses, code fences, CRLF, custom archive headings and idempotency.
+- **End-to-end tests** (`test/e2e/`) use
+  [wdio-obsidian-service](https://github.com/jesse-r-s-hines/wdio-obsidian-service)
+  to run the built plugin inside a real Obsidian against `test-vault/`. Set
+  `OBSIDIAN_VERSIONS` to pin versions (see `wdio.conf.mts`).
+
+### Layout
+
+```
+src/
+  main.ts        # Plugin class: events, debounce, opt-in gate, commands, settings
+  mover.ts       # Pure transform: moveDoneTasks(content) → { changed, content }
+  parser.ts      # Task-line parsing, frontmatter split, code fences, indents
+test/unit/       # Vitest tests for the pure transform
+test/e2e/        # WebdriverIO tests inside Obsidian
+test-vault/      # Sample vault with fixture notes
+scripts/         # Install-into-vault and QA helpers
+```
+
+### Releasing
+
+1. `npm version patch` (or `minor` / `major`). This updates `package.json`,
+   `manifest.json` and `versions.json`, commits, and creates a tag without a
+   `v` prefix.
+2. `git push --follow-tags`. The **Release** workflow lints, tests, builds and
+   opens a **draft** GitHub release with `main.js` and `manifest.json`.
+3. Review and publish the draft release.
+
 ## License
 
-MIT. See LICENSE.
-# obsidian-done-task
+MIT. See [LICENSE](LICENSE).
