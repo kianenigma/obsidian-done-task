@@ -30,8 +30,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # "earliest" = manifest.json's minAppVersion; "latest" = current release.
-        obsidian: [earliest, latest]
+        # 1.4.5 is the first public release that satisfies minAppVersion 1.4.0
+        # (1.4.0-1.4.4 were Insider betas, which need an account to download).
+        obsidian: ["1.4.5", latest]
     env:
       OBSIDIAN_VERSIONS: ${{ matrix.obsidian }}/earliest
     steps:
