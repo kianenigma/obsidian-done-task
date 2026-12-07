@@ -1,226 +1,158 @@
 # Done Task
 
-An [Obsidian](https://obsidian.md) plugin that **auto-moves completed tasks
-under a `## Done` heading** in any note that opts in via `done-task: true`
-frontmatter, keeping the headings the task lived under so archived tasks stay
-legible.
+[![CI](https://github.com/kianenigma/obsidian-done-task/actions/workflows/ci.yml/badge.svg)](https://github.com/kianenigma/obsidian-done-task/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/kianenigma/obsidian-done-task?sort=semver)](https://github.com/kianenigma/obsidian-done-task/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-It is designed to coexist with the [Tasks
-plugin](https://github.com/obsidian-tasks-group/obsidian-tasks): when Tasks
-appends a `✅ YYYY-MM-DD` done-date after you tick a checkbox, this plugin
-**waits for that write to settle** and then moves the task, preserving the
-date.
+**Tick a task, and it files itself away.** Done Task is an
+[Obsidian](https://obsidian.md) plugin that moves completed tasks to a
+`## Done` section at the bottom of the note, together with their sub-tasks
+and the headings they lived under, so your list only shows what's left.
 
-Compared to other "move done tasks" plugins, Done Task:
+<p align="center">
+  <img src="docs/demo.gif" alt="Ticking tasks in Obsidian: each completed task, with its sub-tasks and Tasks-plugin done date, moves under a Done heading that repeats the Week 49 and Work headings it came from" width="640">
+</p>
 
-- only touches notes you opt in, one by one, via frontmatter;
-- moves a task together with all of its nested sub-tasks, and only when the
-  whole tree is complete;
-- copies the task's heading path (`# Journal` → `## Dailies`) into the archive
-  so you can see where it came from;
-- leaves code blocks, recurring-task replacements and partial trees alone.
-
-## What it does, in one paragraph
-
-For every note whose YAML frontmatter contains `done-task: true`, whenever a
-top-level task becomes fully complete (its own checkbox is `[x]` **and** every
-nested sub-task at every depth is also `[x]`), the plugin moves the whole task
-block — the root task plus all its indented descendants — to a `## Done`
-section at the bottom of the file, **preserving the full chain of ATX headings
-that contained the task**. If a task lived under `# Journal` / `## Dailies`,
-those headings are duplicated under `## Done` and the task lands beneath them;
-if two tasks share a heading path, they group under a single duplicated
-heading. If no `## Done` heading exists yet, one is created. Content already
-under `## Done` is never re-scanned, so the transform is idempotent.
-
-## Installation
-
-### From Community plugins
-
-1. Open **Settings → Community plugins** and turn off **Restricted mode** if
-   it is on.
-2. Select **Browse**, search for **Done Task**, then **Install** and
-   **Enable**.
-
-### Manually
-
-1. Download `main.js` and `manifest.json` from the [latest
-   release](https://github.com/kianenigma/obsidian-done-task/releases/latest).
-2. Put them in `<your vault>/.obsidian/plugins/done-task/`.
-3. Reload Obsidian and enable **Done Task** under **Settings → Community
-   plugins**.
+- **Opt-in per note.** Only notes with `done-task: true` in their frontmatter
+  are touched.
+- **Whole trees, only when finished.** A task moves with all of its nested
+  sub-tasks, and only once every one of them is ticked.
+- **Keeps its context.** The archive repeats the task's heading path
+  (`# Week 49` → `## Work`), so you can always see where it came from.
+- **Plays well with [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks).**
+  It waits for Tasks to stamp its `✅ 2026-12-07` done date, and keeps it.
+- **Safe.** Code blocks, recurring-task replacements and half-done trees are
+  left alone, and running it twice changes nothing.
 
 ## Quick start
 
-Add this frontmatter to a note:
+1. Install **Done Task** from **Settings → Community plugins → Browse** and
+   enable it.
+2. Add this to the top of a note:
+
+   ```yaml
+   ---
+   done-task: true
+   ---
+   ```
+
+3. Tick a task. About a second after your last edit, it moves under `## Done`.
+
+| Before | After |
+|:---:|:---:|
+| ![A weekly plan with open tasks under Week 49 → Work and Home](docs/before.png) | ![The same note after ticking tasks: open tasks stay put, finished ones sit under Done, grouped by their original headings](docs/after.png) |
+
+## How it decides what moves
+
+A **root task** is a checkbox that isn't nested under another checkbox. When a
+root task is ticked **and** every sub-task under it is ticked too, the whole
+block moves:
 
 ```markdown
----
-done-task: true
----
-
-- [ ] not done yet
-- [x] this one is done
+- [x] Prepare the Q1 roadmap        ← moves, with both sub-tasks
+    - [x] Collect input from the team
+    - [x] Write the first draft
+- [x] Ship the release              ← stays: one sub-task is still open
+    - [ ] Write the changelog
 ```
 
-Within about a second of your last edit, the completed task moves under a
-fresh `## Done` heading at the bottom of the note.
-
-## Behavior spec
-
-| Situation | Behavior |
-|---|---|
-| Note lacks `done-task: true` in frontmatter | Plugin does nothing. |
-| Root task `[x]`, no children | Moved under `## Done`. |
-| Root task `[x]`, all descendants `[x]` (any depth) | Entire block moved. |
-| Root task `[x]`, any descendant not `[x]` | **Not moved.** |
-| Root task `[ ]`, descendants irrelevant | **Not moved.** |
-| Task is itself nested under another task | Never treated as a candidate; only root tasks are moved. |
-| Task is nested under a non-task list item (`- Project X`) | The `[x]` counts as a root task and can be moved. |
-| Task has an Obsidian Tasks done-date like `✅ 2026-07-06` | Preserved verbatim. |
-| Recurring `🔁` task, Tasks plugin has produced `[ ] new` + `[x] old ✅ date` | Only the `[x]` line moves; the fresh `[ ]` stays. |
-| `## Done` heading already exists | New blocks are prepended to the top of that section. |
-| No `## Done` heading yet | One is created at the very end of the file. |
-| Blank lines inside a task block | Preserved when the block moves. |
-| Tab-indented lists | Treated as one indent level per tab. |
-| Task status is `[X]` (capital) | Treated as done. |
-| Task status is `[/]`, `[-]`, `[>]`, ... | **Not treated as done** (matches Tasks-plugin default behavior). |
-| Task lives under `## Dailies` | Move includes a duplicated `## Dailies` heading; the task sits beneath it inside the `## Done` area. |
-| Task lives under nested headings (`# H1` → `## H2` → `### H3`) | Full path is duplicated in-order, at original levels, under `## Done`. |
-| Two tasks share the same heading path | Grouped under a single duplicated heading (file order preserved). |
-| A duplicated group already exists in the moved area from a prior run | New tasks are prepended into that existing group, not into a new one. |
-| Task is at the top of the file (no heading above it) | Moved directly beneath `## Done` with no duplicated heading (the "headless" group). |
-| Any ancestor heading happens to be `## Done` | Skipped in the duplicated path (we never duplicate our own marker). |
-| Task or heading inside a fenced code block (```` ``` ```` / `~~~`) | Ignored — code blocks are literal text and are never touched. |
-| File uses CRLF line endings | Processed normally; line endings are preserved. |
-| Numbered-list tasks (`1. [x]`) or tasks inside blockquotes/callouts | Not handled — left where they are. |
-| Running the plugin twice on the same file | Second run is a no-op — the transform is idempotent. |
-
-## Usage — the frontmatter contract
-
-Add this to any note you want the plugin to manage:
-
-```yaml
----
-done-task: true
----
-```
-
-That is the only opt-in. Either the boolean `true` or the string `"true"` is
-accepted. Any other value (including `false` or the property being absent) is
-a hard no — the plugin will not touch the file.
-
-There are also two manual commands in the command palette (assign hotkeys in
-Settings → Hotkeys if you like):
-
-- **Done Task: Move done tasks in active file** — runs the transform on the
-  currently-active file **regardless of the `done-task` frontmatter flag**.
-  Useful for ad-hoc archives or one-off cleanups. Always reports how many
-  tasks moved.
-
-- **Done Task: Move done tasks in active file (dry-run)** — same transform,
-  but writes the result to a sibling file named `{stem}_dryrun.md` (overwrites
-  if it already exists) and opens it in a new leaf so you can eyeball the diff
-  before committing. The original file is never touched.
-
-### Heading-context example
-
-Given this note:
+Moved tasks land under `## Done` (created at the end of the note if missing),
+beneath a copy of the headings they were under. Tasks that share a heading path
+share one group, and newly finished tasks go to the top of their group:
 
 ```markdown
----
-done-task: true
----
-
-# Journal
-
-- [ ] top-level pending
-- [x] top-level done
-
-## Dailies
-
-- [ ] read a paper
-- [x] 30 min walk ✅ 2026-07-06
-
-## Weekly
-
-### Reviews
-
-- [x] retro notes ✅ 2026-07-06
-- [ ] plan next sprint
-```
-
-After the plugin runs you get:
-
-```markdown
----
-done-task: true
----
-
-# Journal
-
-- [ ] top-level pending
-
-## Dailies
-
-- [ ] read a paper
-
-## Weekly
-
-### Reviews
-
-- [ ] plan next sprint
-
 ## Done
 
-# Journal
-- [x] top-level done
+# Week 49
+## Work
+- [x] Prepare the Q1 roadmap ✅ 2026-12-07
+    - [x] Collect input from the team
+    - [x] Write the first draft ✅ 2026-12-07
+- [x] Review the sync-service PR ✅ 2026-12-07
 
-# Journal
-## Dailies
-- [x] 30 min walk ✅ 2026-07-06
-
-# Journal
-## Weekly
-### Reviews
-- [x] retro notes ✅ 2026-07-06
+# Week 49
+## Home
+- [x] Fix the bike tyre ✅ 2026-12-07
 ```
 
-Each moved block carries its full heading path (shallowest-first), so you can
-always tell at a glance where an archived task originally lived. Tasks that
-share a heading path — e.g. two done items both under `## Dailies` — collapse
-into a single duplicated `## Dailies` group instead of repeating the heading.
+Anything already under `## Done` is never scanned again.
+
+<details>
+<summary><b>Full behaviour reference</b></summary>
+
+| Situation | Behaviour |
+|---|---|
+| Note lacks `done-task: true` in frontmatter | Nothing happens. `true` and `"true"` both opt in. |
+| Root task `[x]`, no children | Moved. |
+| Root task `[x]`, all descendants `[x]` (any depth) | Whole block moved. |
+| Root task `[x]`, any descendant not `[x]` | Not moved. |
+| Root task `[ ]` | Not moved. |
+| Task nested under another task | Never moved on its own; it moves with its root. |
+| Task nested under a plain list item (`- Project X`) | Counts as a root task. |
+| Tasks done date (`✅ 2026-07-06`) | Kept as is. |
+| Recurring `🔁` task, Tasks has produced `[ ] new` + `[x] old ✅ date` | Only the `[x]` line moves; the new `[ ]` stays. |
+| `[X]` (capital) | Treated as done. |
+| `[/]`, `[-]`, `[>]`, … | Not done (same as the Tasks default). |
+| Blank lines inside a task block | Kept when the block moves. |
+| Tab-indented lists | One indent level per tab. |
+| `## Done` already exists | New blocks are added to the top of it. |
+| No `## Done` yet | Created at the end of the note. |
+| Task under nested headings (`#` → `##` → `###`) | The full path is repeated, at the original levels, under `## Done`. |
+| Two tasks with the same heading path | Grouped under one copy of the path, in file order. |
+| A matching group already exists under `## Done` | New tasks join that group instead of starting a new one. |
+| Task above the first heading | Moved directly under `## Done`, with no heading copy. |
+| Task or heading inside a fenced code block | Ignored: code blocks are literal text. |
+| CRLF line endings | Supported; line endings are preserved. |
+| Numbered-list tasks (`1. [x]`), tasks in blockquotes or callouts | Not handled; left where they are. |
+| Running twice on the same note | The second run changes nothing. |
+
+</details>
+
+## Commands
+
+<img src="docs/commands.png" alt="Command palette showing the two Done Task commands" width="640">
+
+- **Move done tasks in active file** runs on the current note right away,
+  **even without** the `done-task` frontmatter, and tells you how many tasks
+  moved. Handy for one-off clean-ups, or when automatic processing is off.
+- **Move done tasks in active file (dry-run)** writes the result to
+  `<note>_dryrun.md` next to the note and opens it in a new tab, so you can
+  preview the change. The original note is not touched.
+
+Both can be bound to hotkeys in **Settings → Hotkeys**.
 
 ## Settings
+
+<img src="docs/settings.png" alt="Done Task settings: opt-in frontmatter key, archive heading, process automatically on edit, debounce delay, show notice" width="640">
 
 | Setting | Default | What it does |
 |---|---|---|
 | Opt-in frontmatter key | `done-task` | The frontmatter key that must be `true` for a note to be processed. |
-| Archive heading | `## Done` | Heading completed tasks are collected under. Must be a Markdown heading (`#` to `######`), e.g. `### Archive`. |
-| Process automatically on edit | on | Turn off to only move tasks via the command. |
+| Archive heading | `## Done` | Where finished tasks go. Any Markdown heading works, e.g. `### Archive`. |
+| Process automatically on edit | On | Turn off to move tasks only with the command. |
 | Debounce delay (ms) | `800` | How long a note must be quiet before tasks move. |
-| Show notice when tasks move | off | Show a notification after each automatic move. |
+| Show notice when tasks move | Off | Show a notification after each automatic move. |
 
-## How the "wait for Tasks plugin" logic works
+## Working with the Tasks plugin
 
-When the user toggles a checkbox in a note that Obsidian Tasks manages, two
-writes happen in rapid succession: the checkbox flips (`[ ]` → `[x]`), then
-Tasks appends the `✅ YYYY-MM-DD` done-date. Reading the file between those
-two writes would miss the date and produce an ugly move.
+When you tick a checkbox in a note that Tasks manages, two writes happen in
+quick succession: the checkbox flips, then Tasks appends the `✅` done date.
+Done Task waits until the note has been quiet for the debounce delay (800 ms by
+default, well above the time Tasks needs) and only then moves the task, so the
+date always comes along. Its own writes are ignored, so it never loops.
 
-Rather than trying to intercept the Tasks plugin's internal event stream (it
-does not emit one publicly), this plugin listens to `vault.on("modify")` and
-`metadataCache.on("changed")` and **debounces** per-file with an 800 ms window.
-As long as writes keep landing on a given file, the timer keeps resetting. The
-transform runs only after the file has been quiet for 800 ms — comfortably
-above the sub-100 ms latency of the Tasks-plugin write path — at which point
-the done-date is guaranteed to be on disk.
+## Installation
 
-The plugin also short-circuits its own writes: after every transform it marks
-the file's path with a timestamp, and the next `modify` event within four
-debounce windows is ignored. Combined with the transform's own idempotency
-(content already under `## Done` is never re-scanned), this guarantees no
-feedback loop.
+**From Community plugins:** open **Settings → Community plugins**, turn off
+**Restricted mode** if needed, select **Browse**, search for **Done Task**,
+then **Install** and **Enable**.
+
+**Manually:** download `main.js` and `manifest.json` from the
+[latest release](https://github.com/kianenigma/obsidian-done-task/releases/latest),
+put them in `<your vault>/.obsidian/plugins/done-task/`, reload Obsidian, and
+enable **Done Task** under **Settings → Community plugins**.
+
+Works on desktop and mobile, Obsidian 1.4 or later.
 
 ## Development
 
@@ -236,6 +168,9 @@ npm run test:unit   # fast unit tests for the pure transform
 npm run test:e2e    # real Obsidian via WebdriverIO (downloads Obsidian on first run)
 ```
 
+<details>
+<summary><b>Trying it in a vault, tests, layout and releasing</b></summary>
+
 ### Try it in a vault
 
 ```bash
@@ -243,31 +178,28 @@ npm run build
 node scripts/install-in-vault.mjs ~/path/to/your/vault   # or: test-vault
 ```
 
-This copies `main.js` + `manifest.json` into
+This copies `main.js` and `manifest.json` into
 `<vault>/.obsidian/plugins/done-task/`. For live development, symlink the repo
-into `<vault>/.obsidian/plugins/done-task`, run `npm run dev`, and use the
+to `<vault>/.obsidian/plugins/done-task`, run `npm run dev`, and use the
 [Hot Reload](https://github.com/pjeby/hot-reload) plugin.
 
-The bundled `test-vault/` has realistic sample notes (`Daily.md`, `Nested.md`,
+The bundled `test-vault/` has sample notes (`Daily.md`, `Nested.md`,
 `Recurring.md`, `Sectioned.md`, `With Done Section.md`, `Not Opted In.md`).
 `node scripts/install-tasks-into-vault.mjs test-vault` also installs the Tasks
-plugin there so you can check the coexistence. To eyeball what the transform
-does to each fixture without starting Obsidian:
-
-```bash
-npx tsx scripts/qa-transform.mjs
-```
+plugin there. To see what the transform does to each note without starting
+Obsidian, run `npx tsx scripts/qa-transform.mjs`.
 
 ### Tests
 
-- **Unit tests** (`test/unit/`) exercise the pure `moveDoneTasks(content)`
-  transform: nesting rules, heading paths and grouping, existing/missing
-  `## Done`, Tasks done-dates and recurring tasks, tabs, `[X]`, non-done
-  statuses, code fences, CRLF, custom archive headings and idempotency.
+- **Unit tests** (`test/unit/`) cover the pure `moveDoneTasks(content)`
+  transform: nesting rules, heading paths and grouping, existing and missing
+  `## Done`, Tasks done dates and recurring tasks, tabs, `[X]`, other statuses,
+  code fences, CRLF, custom archive headings and idempotency.
 - **End-to-end tests** (`test/e2e/`) use
   [wdio-obsidian-service](https://github.com/jesse-r-s-hines/wdio-obsidian-service)
-  to run the built plugin inside a real Obsidian against `test-vault/`. Set
-  `OBSIDIAN_VERSIONS` to pin versions (see `wdio.conf.mts`).
+  to run the built plugin inside real Obsidian against `test-vault/`. CI runs
+  them on the oldest supported and the latest Obsidian. Set
+  `OBSIDIAN_VERSIONS` to choose versions locally (see `wdio.conf.mts`).
 
 ### Layout
 
@@ -279,6 +211,7 @@ src/
 test/unit/       # Vitest tests for the pure transform
 test/e2e/        # WebdriverIO tests inside Obsidian
 test-vault/      # Sample vault with fixture notes
+docs/            # README images
 scripts/         # Install-into-vault and QA helpers
 ```
 
@@ -290,6 +223,8 @@ scripts/         # Install-into-vault and QA helpers
 2. `git push --follow-tags`. The **Release** workflow lints, tests, builds and
    opens a **draft** GitHub release with `main.js` and `manifest.json`.
 3. Review and publish the draft release.
+
+</details>
 
 ## License
 
