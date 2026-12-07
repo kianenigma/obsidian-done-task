@@ -3,29 +3,51 @@ import {
 	MarkdownView,
 	Notice,
 	Plugin,
+	PluginSettingTab,
+	Setting,
 	TAbstractFile,
 	TFile,
+	type App,
 	type CachedMetadata,
 	type Debouncer,
 } from "obsidian";
 
-import { moveDoneTasks } from "./mover";
+import { DEFAULT_DONE_HEADING, moveDoneTasks } from "./mover";
 
 /**
- * Frontmatter key that opts a note in. A note participates only when this key
- * is `true` (boolean YAML `true`, or the string `"true"`).
+ * User-configurable settings. Every default here reproduces the plugin's
+ * original hard-coded behavior, so upgrading without touching settings is a
+ * no-op.
  */
-const OPT_IN_KEY = "done-task";
+export interface DoneTaskSettings {
+	/** Frontmatter key that opts a note in (value must be `true`). */
+	optInKey: string;
+	/** Whether to process files automatically as they are edited. */
+	autoProcess: boolean;
+	/**
+	 * Debounce delay (ms) before running the mover on a modified file. Gives the
+	 * Obsidian Tasks plugin time to append its `✅ YYYY-MM-DD` done-date after a
+	 * checkbox toggle. 800 ms sits comfortably above Tasks' sub-100 ms toggle
+	 * latency while staying invisible to the user.
+	 */
+	debounceMs: number;
+	/** The archive heading completed tasks are collected under. */
+	doneHeading: string;
+	/** Show a transient Notice after tasks are moved. */
+	showNotice: boolean;
+}
 
-/**
- * Debounce delay before running the mover on a modified file. This gives the
- * Obsidian Tasks plugin time to append its `✅ YYYY-MM-DD` done-date after the
- * user toggles a checkbox. 800 ms is comfortably above the sub-100 ms latency
- * observed in Tasks' own toggle path while staying invisible to the user.
- */
-const DEBOUNCE_MS = 800;
+export const DEFAULT_SETTINGS: DoneTaskSettings = {
+	optInKey: "done-task",
+	autoProcess: true,
+	debounceMs: 800,
+	doneHeading: DEFAULT_DONE_HEADING,
+	showNotice: false,
+};
 
 export default class DoneTaskPlugin extends Plugin {
+	settings: DoneTaskSettings = { ...DEFAULT_SETTINGS };
+
 	/** Per-file debouncer so rapid edits collapse into a single processing pass. */
 	private readonly debouncers = new Map<string, Debouncer<[TFile], void>>();
 	/**
@@ -36,12 +58,16 @@ export default class DoneTaskPlugin extends Plugin {
 	private readonly selfWrites = new Map<string, number>();
 
 	async onload(): Promise<void> {
+		await this.loadSettings();
+
 		this.registerEvent(
 			this.app.vault.on("modify", (file) => this.onVaultModify(file)),
 		);
 		this.registerEvent(
 			this.app.metadataCache.on("changed", (file) => this.onMetadataChanged(file)),
 		);
+
+		this.addSettingTab(new DoneTaskSettingTab(this.app, this));
 
 		this.addCommand({
 			id: "move-done-tasks-in-active-file",
@@ -80,6 +106,7 @@ export default class DoneTaskPlugin extends Plugin {
 	// ---------------------------------------------------------------- events --
 
 	private onVaultModify(file: TAbstractFile): void {
+		if (!this.settings.autoProcess) return;
 		if (!(file instanceof TFile)) return;
 		if (file.extension !== "md") return;
 		if (this.wasRecentSelfWrite(file.path)) return;
@@ -87,6 +114,7 @@ export default class DoneTaskPlugin extends Plugin {
 	}
 
 	private onMetadataChanged(file: TFile): void {
+		if (!this.settings.autoProcess) return;
 		if (file.extension !== "md") return;
 		if (this.wasRecentSelfWrite(file.path)) return;
 		// The metadata cache is fresh here — if the file just gained (or lost)
@@ -104,7 +132,7 @@ export default class DoneTaskPlugin extends Plugin {
 				(f: TFile) => {
 					void this.processFile(f);
 				},
-				DEBOUNCE_MS,
+				this.settings.debounceMs,
 				false, // don't fire on leading edge; wait for the burst to settle
 			);
 			this.debouncers.set(file.path, d);
@@ -125,15 +153,20 @@ export default class DoneTaskPlugin extends Plugin {
 
 			let movedCount = 0;
 			await this.app.vault.process(file, (data) => {
-				const result = moveDoneTasks(data);
+				const result = moveDoneTasks(data, {
+					doneHeading: this.settings.doneHeading,
+				});
 				movedCount = result.movedBlockCount;
 				return result.changed ? result.content : data;
 			});
 
 			if (movedCount > 0) {
 				this.markSelfWrite(file.path);
-				// Optional lightweight feedback — comment out to be fully silent.
-				// new Notice(`Moved ${movedCount} completed task${movedCount > 1 ? "s" : ""} under ## Done`);
+				if (this.settings.showNotice) {
+					new Notice(
+						`Done Task: moved ${movedCount} completed task${movedCount > 1 ? "s" : ""} under ${this.settings.doneHeading}`,
+					);
+				}
 			}
 		} catch (err) {
 			console.error("[done-task] failed to process", file.path, err);
@@ -144,7 +177,9 @@ export default class DoneTaskPlugin extends Plugin {
 	private async dryRunActiveFile(file: TFile): Promise<void> {
 		try {
 			const original = await this.app.vault.read(file);
-			const result = moveDoneTasks(original);
+			const result = moveDoneTasks(original, {
+				doneHeading: this.settings.doneHeading,
+			});
 			const dryPath = this.dryRunPathFor(file);
 
 			const existing = this.app.vault.getAbstractFileByPath(dryPath);
@@ -181,10 +216,30 @@ export default class DoneTaskPlugin extends Plugin {
 
 	private hasOptInFlag(cache: CachedMetadata | null): boolean {
 		if (!cache?.frontmatter) return false;
-		const raw = (cache.frontmatter as Record<string, unknown>)[OPT_IN_KEY];
+		const raw = (cache.frontmatter as Record<string, unknown>)[
+			this.settings.optInKey
+		];
 		if (raw === true) return true;
 		if (typeof raw === "string" && raw.toLowerCase() === "true") return true;
 		return false;
+	}
+
+	// ------------------------------------------------------------- settings io
+
+	async loadSettings(): Promise<void> {
+		this.settings = Object.assign(
+			{},
+			DEFAULT_SETTINGS,
+			(await this.loadData()) as Partial<DoneTaskSettings> | null,
+		);
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
+		// Debouncers capture the delay at creation time — drop them so the next
+		// edit rebuilds them with the current `debounceMs`.
+		for (const d of this.debouncers.values()) d.cancel();
+		this.debouncers.clear();
 	}
 
 	// -------------------------------------------------------- loop protection
@@ -197,10 +252,103 @@ export default class DoneTaskPlugin extends Plugin {
 		const ts = this.selfWrites.get(path);
 		if (ts === undefined) return false;
 		const age = Date.now() - ts;
-		if (age > DEBOUNCE_MS * 4) {
+		if (age > this.settings.debounceMs * 4) {
 			this.selfWrites.delete(path);
 			return false;
 		}
 		return true;
+	}
+}
+
+class DoneTaskSettingTab extends PluginSettingTab {
+	constructor(
+		app: App,
+		private readonly plugin: DoneTaskPlugin,
+	) {
+		super(app, plugin);
+	}
+
+	display(): void {
+		const { containerEl } = this;
+		containerEl.empty();
+
+		new Setting(containerEl)
+			.setName("Opt-in frontmatter key")
+			.setDesc(
+				"A note is processed only when its frontmatter sets this key to true.",
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder(DEFAULT_SETTINGS.optInKey)
+					.setValue(this.plugin.settings.optInKey)
+					.onChange(async (value) => {
+						this.plugin.settings.optInKey =
+							value.trim() || DEFAULT_SETTINGS.optInKey;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Archive heading")
+			.setDesc(
+				"Completed tasks are collected under this heading (e.g. \"## Done\", \"### Archive\").",
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder(DEFAULT_SETTINGS.doneHeading)
+					.setValue(this.plugin.settings.doneHeading)
+					.onChange(async (value) => {
+						this.plugin.settings.doneHeading =
+							value.trim() || DEFAULT_SETTINGS.doneHeading;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Process automatically on edit")
+			.setDesc(
+				"When on, done tasks move as you edit. When off, use the \"Move done tasks in active file\" command.",
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.autoProcess)
+					.onChange(async (value) => {
+						this.plugin.settings.autoProcess = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Debounce delay (ms)")
+			.setDesc(
+				"How long to wait after an edit settles before moving tasks. Gives the Tasks plugin time to stamp its done-date.",
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder(String(DEFAULT_SETTINGS.debounceMs))
+					.setValue(String(this.plugin.settings.debounceMs))
+					.onChange(async (value) => {
+						const parsed = Number.parseInt(value, 10);
+						this.plugin.settings.debounceMs =
+							Number.isFinite(parsed) && parsed >= 0
+								? parsed
+								: DEFAULT_SETTINGS.debounceMs;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Show notice when tasks move")
+			.setDesc(
+				"Display a brief notification each time completed tasks are archived.",
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.showNotice)
+					.onChange(async (value) => {
+						this.plugin.settings.showNotice = value;
+						await this.plugin.saveSettings();
+					}),
+			);
 	}
 }

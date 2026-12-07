@@ -38,8 +38,8 @@
  */
 
 import {
+	buildDoneHeadingRe,
 	computeHeadingPath,
-	DONE_HEADING_RE,
 	getHeadingLevel,
 	getIndent,
 	isBlank,
@@ -52,6 +52,14 @@ export interface MoveResult {
 	content: string;
 	movedBlockCount: number;
 }
+
+export interface MoveOptions {
+	/** The archive heading to collect done tasks under. Default: `## Done`. */
+	doneHeading?: string;
+}
+
+/** Default archive heading, used when no option is supplied. */
+export const DEFAULT_DONE_HEADING = "## Done";
 
 interface BlockSpan {
 	start: number;
@@ -72,9 +80,9 @@ interface Group {
 
 // ---------------------------------------------------------------- utilities --
 
-function findDoneHeading(lines: string[]): number {
+function findDoneHeading(lines: string[], doneHeadingRe: RegExp): number {
 	for (let i = 0; i < lines.length; i++) {
-		if (DONE_HEADING_RE.test(lines[i] ?? "")) return i;
+		if (doneHeadingRe.test(lines[i] ?? "")) return i;
 	}
 	return -1;
 }
@@ -151,7 +159,10 @@ function joinBodyLines(lines: string[], endsWithNewline: boolean): string {
 
 // --------------------------------------------------- candidate identification
 
-function findCandidateBlocks(preLines: string[]): CandidateBlock[] {
+function findCandidateBlocks(
+	preLines: string[],
+	doneHeadingRe: RegExp,
+): CandidateBlock[] {
 	const out: CandidateBlock[] = [];
 	let i = 0;
 	while (i < preLines.length) {
@@ -171,7 +182,7 @@ function findCandidateBlocks(preLines: string[]): CandidateBlock[] {
 		if (task.isDone && isBlockDone(preLines, span.start, span.end)) {
 			out.push({
 				span,
-				path: computeHeadingPath(preLines, i),
+				path: computeHeadingPath(preLines, i, doneHeadingRe),
 				lines: preLines.slice(span.start, span.end + 1),
 			});
 			i = span.end + 1;
@@ -282,19 +293,25 @@ function emitMovedArea(area: { ordered: Group[] }): string[] {
 
 // -------------------------------------------------------------------- public
 
-export function moveDoneTasks(content: string): MoveResult {
+export function moveDoneTasks(
+	content: string,
+	options: MoveOptions = {},
+): MoveResult {
+	const doneHeading = options.doneHeading?.trim() || DEFAULT_DONE_HEADING;
+	const doneHeadingRe = buildDoneHeadingRe(doneHeading);
+
 	const { frontmatter, body } = splitFrontmatter(content);
 	const { lines, endsWithNewline } = splitBodyLines(body);
 
-	const doneHeadingIdx = findDoneHeading(lines);
+	const doneHeadingIdx = findDoneHeading(lines, doneHeadingRe);
 	const preLines =
 		doneHeadingIdx >= 0 ? lines.slice(0, doneHeadingIdx) : [...lines];
 	const doneHeadingLine =
-		doneHeadingIdx >= 0 ? lines[doneHeadingIdx] ?? "## Done" : "## Done";
+		doneHeadingIdx >= 0 ? lines[doneHeadingIdx] ?? doneHeading : doneHeading;
 	const movedAreaLines =
 		doneHeadingIdx >= 0 ? lines.slice(doneHeadingIdx + 1) : [];
 
-	const candidates = findCandidateBlocks(preLines);
+	const candidates = findCandidateBlocks(preLines, doneHeadingRe);
 	if (candidates.length === 0) {
 		return { changed: false, content, movedBlockCount: 0 };
 	}

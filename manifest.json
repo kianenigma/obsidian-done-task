@@ -1,7 +1,7 @@
 {
 	"id": "done-task",
 	"name": "Done Task",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"minAppVersion": "1.4.0",
 	"description": "For notes with frontmatter `done-task: true`, automatically move completed tasks (including full nested-task groups) under a `## Done` heading. Coexists with the Obsidian Tasks plugin.",
 	"author": "Kian Paimani",

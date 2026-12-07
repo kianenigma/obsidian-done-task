@@ -18,8 +18,22 @@ export const TASK_LINE_RE = /^(\s*)([-*+])\s+\[([^\]])\]\s?/;
 /** Regex for a plain (non-task) list item line. */
 export const LIST_LINE_RE = /^(\s*)([-*+])\s+/;
 
-/** Regex for the `## Done` heading. Case-insensitive on the word "Done". */
+/** Regex for the default `## Done` heading. Case-insensitive on the word "Done". */
 export const DONE_HEADING_RE = /^## +Done\s*$/i;
+
+/**
+ * Build a matcher for a user-configured archive heading (e.g. `## Done`,
+ * `### Archive`). The heading text is matched case-insensitively, with flexible
+ * whitespace between the `#`s and the text and optional trailing whitespace. If
+ * `heading` is not a well-formed ATX heading, we fall back to `DONE_HEADING_RE`.
+ */
+export function buildDoneHeadingRe(heading: string): RegExp {
+	const match = heading.match(/^(#{1,6})\s+(.*\S)\s*$/);
+	if (!match) return DONE_HEADING_RE;
+	const hashes = match[1] ?? "##";
+	const text = (match[2] ?? "Done").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return new RegExp(`^${hashes} +${text}\\s*$`, "i");
+}
 
 /** Any ATX heading (`#`, `##`, `###`, ...). */
 export const ANY_HEADING_RE = /^(#{1,6}) +\S.*$/;
@@ -33,13 +47,18 @@ export function getHeadingLevel(line: string): number {
 /**
  * Compute the heading path (shallowest-first) that lexically contains the line
  * at `atIdx`. Walks backwards, taking the closest previous heading of every
- * level strictly shallower than any already recorded. The `## Done` marker is
- * skipped so we never duplicate our own section header when preserving context.
+ * level strictly shallower than any already recorded. The archive marker
+ * (`doneHeadingRe`) is skipped so we never duplicate our own section header when
+ * preserving context.
  *
  * Example: for a task line following `# Journal` then `## Dailies` then
  * `### Morning`, returns `["# Journal", "## Dailies", "### Morning"]` (trimmed).
  */
-export function computeHeadingPath(lines: string[], atIdx: number): string[] {
+export function computeHeadingPath(
+	lines: string[],
+	atIdx: number,
+	doneHeadingRe: RegExp = DONE_HEADING_RE,
+): string[] {
 	const path: string[] = [];
 	let deepestSoFar = 7;
 	for (let i = atIdx - 1; i >= 0; i--) {
@@ -48,7 +67,7 @@ export function computeHeadingPath(lines: string[], atIdx: number): string[] {
 		if (level === 0) continue;
 		if (level < deepestSoFar) {
 			deepestSoFar = level;
-			if (!DONE_HEADING_RE.test(raw)) {
+			if (!doneHeadingRe.test(raw)) {
 				path.unshift(raw.replace(/\s+$/, ""));
 			}
 		}

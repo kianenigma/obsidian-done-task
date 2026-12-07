@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-done-task",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Obsidian plugin: auto-move done tasks under a ## Done heading",
 	"main": "main.js",
 	"type": "module",
