@@ -21,6 +21,11 @@ export const LIST_LINE_RE = /^(\s*)([-*+])\s+/;
 /** Regex for the default `## Done` heading. Case-insensitive on the word "Done". */
 export const DONE_HEADING_RE = /^## +Done\s*$/i;
 
+/** True iff `heading` is a usable ATX heading such as `## Done` or `### Archive`. */
+export function isValidDoneHeading(heading: string): boolean {
+	return /^#{1,6}\s+\S/.test(heading.trim());
+}
+
 /**
  * Build a matcher for a user-configured archive heading (e.g. `## Done`,
  * `### Archive`). The heading text is matched case-insensitively, with flexible
@@ -58,10 +63,12 @@ export function computeHeadingPath(
 	lines: string[],
 	atIdx: number,
 	doneHeadingRe: RegExp = DONE_HEADING_RE,
+	inCodeFence: boolean[] = [],
 ): string[] {
 	const path: string[] = [];
 	let deepestSoFar = 7;
 	for (let i = atIdx - 1; i >= 0; i--) {
+		if (inCodeFence[i]) continue;
 		const raw = lines[i] ?? "";
 		const level = getHeadingLevel(raw);
 		if (level === 0) continue;
@@ -73,6 +80,46 @@ export function computeHeadingPath(
 		}
 	}
 	return path;
+}
+
+/** Opening/closing line of a fenced code block (``` or ~~~, 3+ chars). */
+const FENCE_RE = /^\s*(`{3,}|~{3,})(.*)$/;
+
+/**
+ * Mark which lines are part of a fenced code block (including the fence lines
+ * themselves). Content inside a code block is literal text: a `- [x]` or a
+ * `# heading` there is not a real task or heading and must never be moved or
+ * used as heading context.
+ *
+ * Follows CommonMark closely enough for notes: a fence closes on a line made of
+ * the same fence character, at least as long as the opener, with nothing but
+ * whitespace after it. An unclosed fence runs to the end of the input.
+ */
+export function computeCodeFenceMask(lines: string[]): boolean[] {
+	const mask: boolean[] = new Array<boolean>(lines.length).fill(false);
+	let open: { char: string; len: number } | null = null;
+	for (let i = 0; i < lines.length; i++) {
+		const match = (lines[i] ?? "").match(FENCE_RE);
+		if (open) {
+			mask[i] = true;
+			const fence = match?.[1] ?? "";
+			if (
+				fence.startsWith(open.char) &&
+				fence.length >= open.len &&
+				/^\s*$/.test(match?.[2] ?? "x")
+			) {
+				open = null;
+			}
+			continue;
+		}
+		const fence = match?.[1];
+		if (!fence) continue;
+		// A backtick fence's info string may not contain backticks.
+		if (fence.startsWith("`") && (match?.[2] ?? "").includes("`")) continue;
+		open = { char: fence.charAt(0), len: fence.length };
+		mask[i] = true;
+	}
+	return mask;
 }
 
 /** Compute visual indent of a line's leading whitespace. Tab = 4 columns. */

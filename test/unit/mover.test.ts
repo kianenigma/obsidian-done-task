@@ -527,3 +527,95 @@ describe("moveDoneTasks — idempotency with heading paths", () => {
 		expect(second.content).toBe(first.content);
 	});
 });
+
+describe("moveDoneTasks — fenced code blocks are literal text", () => {
+	it("never moves a task line that lives inside a ``` code block", () => {
+		const input = md(
+			"# Notes",
+			"",
+			"```md",
+			"# not a heading",
+			"- [x] example in code",
+			"```",
+			"",
+			"- [ ] real",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.changed).toBe(false);
+		expect(result.content).toBe(input);
+	});
+
+	it("never moves a task line inside a ~~~ code block", () => {
+		const input = md("~~~", "- [x] example", "~~~");
+		expect(moveDoneTasks(input).changed).toBe(false);
+	});
+
+	it("does not use a `#` line inside a code block as heading context", () => {
+		const input = md(
+			"# Real",
+			"",
+			"```bash",
+			"# a shell comment",
+			"```",
+			"",
+			"- [x] done",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.content).toBe(
+			md("# Real", "", "```bash", "# a shell comment", "```", "", "## Done", "", "# Real", "- [x] done"),
+		);
+	});
+
+	it("ignores an unchecked task inside a code block nested under a done task", () => {
+		const input = md(
+			"- [x] write docs",
+			"    ```md",
+			"    - [ ] sample checkbox",
+			"    ```",
+		);
+		const result = moveDoneTasks(input);
+		expect(result.movedBlockCount).toBe(1);
+		expect(result.content).toBe(
+			md("## Done", "", "- [x] write docs", "    ```md", "    - [ ] sample checkbox", "    ```"),
+		);
+	});
+
+	it("does not treat a `## Done` line inside a code block as the archive marker", () => {
+		const input = md("```", "## Done", "```", "", "- [x] task");
+		const result = moveDoneTasks(input);
+		expect(result.content).toBe(md("```", "## Done", "```", "", "## Done", "", "- [x] task"));
+	});
+
+	it("keeps tasks after an unrelated fence closes eligible", () => {
+		const input = md("````", "```", "- [x] still code", "````", "- [x] real");
+		const result = moveDoneTasks(input);
+		expect(result.movedBlockCount).toBe(1);
+		expect(result.content).toContain("- [x] still code\n````\n");
+	});
+});
+
+describe("moveDoneTasks — CRLF line endings", () => {
+	it("keeps CRLF endings and heading context for CRLF files", () => {
+		const input = "---\r\ndone-task: true\r\n---\r\n# Journal\r\n\r\n- [ ] a\r\n- [x] b\r\n";
+		const result = moveDoneTasks(input);
+		expect(result.content).toBe(
+			"---\r\ndone-task: true\r\n---\r\n# Journal\r\n\r\n- [ ] a\r\n\r\n## Done\r\n\r\n# Journal\r\n- [x] b\r\n",
+		);
+		expect(moveDoneTasks(result.content).changed).toBe(false);
+	});
+});
+
+describe("moveDoneTasks — archive heading option", () => {
+	it("uses a custom ATX heading and stays idempotent", () => {
+		const first = moveDoneTasks(md("- [x] a", "- [ ] b"), { doneHeading: "### Archive" });
+		expect(first.content).toBe(md("- [ ] b", "", "### Archive", "", "- [x] a"));
+		expect(moveDoneTasks(first.content, { doneHeading: "### Archive" }).changed).toBe(false);
+	});
+
+	it("falls back to ## Done for a heading without `#` instead of duplicating it each run", () => {
+		const first = moveDoneTasks(md("- [x] a"), { doneHeading: "Done" });
+		expect(first.content).toBe(md("## Done", "", "- [x] a"));
+		const second = moveDoneTasks(first.content + "- [x] b\n", { doneHeading: "Done" });
+		expect(second.content.match(/^## Done$/gm)).toHaveLength(1);
+	});
+});
