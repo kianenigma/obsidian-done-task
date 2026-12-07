@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-done-task",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"description": "Automatically move completed tasks under a Done heading in opted-in Obsidian notes",
 	"main": "main.js",
 	"type": "module",
