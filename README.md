@@ -16,13 +16,14 @@ and the headings they lived under, so your list only shows what's left.
 - **Opt-in per note.** Only notes with `done-task: true` in their frontmatter
   are touched.
 - **Whole trees, only when finished.** A task moves with all of its nested
-  sub-tasks, and only once every one of them is ticked.
+  sub-tasks, and only once every one of them is ticked. Prefer to see each
+  finished sub-task go right away? [There's a setting for that](#partly-finished-tasks).
 - **Keeps its context.** The archive repeats the task's heading path
   (`# Week 49` → `## Work`), so you can always see where it came from.
 - **Plays well with [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks).**
   It waits for Tasks to stamp its `✅ 2026-12-07` done date, and keeps it.
-- **Safe.** Code blocks, recurring-task replacements and half-done trees are
-  left alone, and running it twice changes nothing.
+- **Safe.** Code blocks, recurring-task replacements and (by default)
+  half-done trees are left alone, and running it twice changes nothing.
 
 ## Quick start
 
@@ -77,6 +78,53 @@ share one group, and newly finished tasks go to the top of their group:
 
 Anything already under `## Done` is never scanned again.
 
+### Partly finished tasks
+
+The **Partly finished tasks** setting decides what happens when you tick some,
+but not all, sub-tasks of a task.
+
+**Wait, then move the whole tree** (the default) is the behaviour described
+above: nothing moves until the parent and every sub-task are ticked.
+
+<p align="center">
+  <img src="docs/subtasks-whole-tree.png" alt="Default setting: Book flights is ticked under the open task Plan the trip, and nothing has moved" width="560">
+</p>
+
+**Move each finished sub-task right away** moves a sub-task as soon as it,
+and any sub-tasks of its own, are ticked. The parent stays where it is with
+the sub-tasks that are still open, and the archive gets an **unticked copy of
+the parent** above the finished sub-task, so you can still see what it
+belonged to. Sub-tasks you finish later join that same copy instead of
+repeating the parent, and when you finally tick the parent, its copy is
+ticked too.
+
+| 1. Tick "Book flights" | 2. Tick "Buy travel insurance" |
+|:---:|:---:|
+| ![Book flights moved under an unticked copy of Plan the trip in the Done section; Plan the trip stays in place with its two open sub-tasks](docs/subtasks-step1.png) | ![Buy travel insurance joins the same copy of Plan the trip in the Done section](docs/subtasks-step2.png) |
+| **3. Tick "Book a hotel"** | **4. Tick "Plan the trip"** |
+| ![All three sub-tasks sit under the copy of Plan the trip in the Done section; the open Plan the trip stays in place on its own](docs/subtasks-step3.png) | ![Plan the trip is ticked and moves; the copy in the Done section is now ticked too, with all three sub-tasks under it](docs/subtasks-step4.png) |
+
+In Markdown, step 2 looks like this:
+
+```markdown
+# Trip to Lisbon
+
+- [ ] Plan the trip
+    - [ ] Book a hotel
+- [ ] Renew passport
+
+## Done
+
+# Trip to Lisbon
+- [ ] Plan the trip             ← copy of the open parent
+    - [x] Book flights
+    - [x] Buy travel insurance
+```
+
+A sub-task with open sub-tasks of its own waits for them, the same way a top
+level task does. Plain list items between the parent and the sub-task (such as
+`- Notes`) are copied along with the parent.
+
 <details>
 <summary><b>Full behaviour reference</b></summary>
 
@@ -85,9 +133,11 @@ Anything already under `## Done` is never scanned again.
 | Note lacks `done-task: true` in frontmatter | Nothing happens. `true` and `"true"` both opt in. |
 | Root task `[x]`, no children | Moved. |
 | Root task `[x]`, all descendants `[x]` (any depth) | Whole block moved. |
-| Root task `[x]`, any descendant not `[x]` | Not moved. |
+| Root task `[x]`, any descendant not `[x]` | Not moved. With **Move each finished sub-task right away**, its finished sub-trees move instead (see below). |
 | Root task `[ ]` | Not moved. |
 | Task nested under another task | Never moved on its own; it moves with its root. |
+| Sub-task `[x]` with all its own sub-tasks `[x]`, parent still open, setting **Move each finished sub-task right away** | Moved under a copy of its parent (and any list items in between). The parent stays in place. |
+| Same parent already copied under `## Done` (that setting) | New sub-tasks join the existing copy. When the parent itself is ticked, the copy is replaced by the ticked parent. |
 | Task nested under a plain list item (`- Project X`) | Counts as a root task. |
 | Tasks done date (`✅ 2026-07-06`) | Kept as is. |
 | Recurring `🔁` task, Tasks has produced `[ ] new` + `[x] old ✅ date` | Only the `[x]` line moves; the new `[ ]` stays. |
@@ -123,12 +173,13 @@ Both can be bound to hotkeys in **Settings → Hotkeys**.
 
 ## Settings
 
-<img src="docs/settings.png" alt="Done Task settings: opt-in frontmatter key, archive heading, process automatically on edit, debounce delay, show notice" width="640">
+<img src="docs/settings.png" alt="Done Task settings: opt-in frontmatter key, archive heading, partly finished tasks with an example of each choice, process automatically on edit, debounce delay, show notice" width="640">
 
 | Setting | Default | What it does |
 |---|---|---|
 | Opt-in frontmatter key | `done-task` | The frontmatter key that must be `true` for a note to be processed. |
 | Archive heading | `## Done` | Where finished tasks go. Any Markdown heading works, e.g. `### Archive`. |
+| Partly finished tasks | Wait, then move the whole tree | Whether a ticked sub-task waits for its whole tree, or moves right away under a copy of its parent. See [Partly finished tasks](#partly-finished-tasks). |
 | Process automatically on edit | On | Turn off to move tasks only with the command. |
 | Debounce delay (ms) | `800` | How long a note must be quiet before tasks move. |
 | Show notice when tasks move | Off | Show a notification after each automatic move. |
@@ -194,7 +245,8 @@ Obsidian, run `npx tsx scripts/qa-transform.mjs`.
 - **Unit tests** (`test/unit/`) cover the pure `moveDoneTasks(content)`
   transform: nesting rules, heading paths and grouping, existing and missing
   `## Done`, Tasks done dates and recurring tasks, tabs, `[X]`, other statuses,
-  code fences, CRLF, custom archive headings and idempotency.
+  code fences, CRLF, custom archive headings, moving finished sub-tasks on
+  their own, and idempotency.
 - **End-to-end tests** (`test/e2e/`) use
   [wdio-obsidian-service](https://github.com/jesse-r-s-hines/wdio-obsidian-service)
   to run the built plugin inside real Obsidian against `test-vault/`. CI runs

@@ -14,7 +14,12 @@ import {
 	type SettingDefinitionItem,
 } from "obsidian";
 
-import { DEFAULT_DONE_HEADING, moveDoneTasks } from "./mover";
+import {
+	DEFAULT_DONE_HEADING,
+	DEFAULT_SUBTASK_MODE,
+	moveDoneTasks,
+	type SubtaskMode,
+} from "./mover";
 import { isValidDoneHeading } from "./parser";
 
 /**
@@ -36,6 +41,8 @@ export interface DoneTaskSettings {
 	debounceMs: number;
 	/** The archive heading completed tasks are collected under. */
 	doneHeading: string;
+	/** Whether finished sub-tasks wait for their whole tree, or move on their own. */
+	subtasks: SubtaskMode;
 	/** Show a transient Notice after tasks are moved. */
 	showNotice: boolean;
 }
@@ -45,6 +52,7 @@ export const DEFAULT_SETTINGS: DoneTaskSettings = {
 	autoProcess: true,
 	debounceMs: 800,
 	doneHeading: DEFAULT_DONE_HEADING,
+	subtasks: DEFAULT_SUBTASK_MODE,
 	showNotice: false,
 };
 
@@ -156,9 +164,7 @@ export default class DoneTaskPlugin extends Plugin {
 
 			let movedCount = 0;
 			await this.app.vault.process(file, (data) => {
-				const result = moveDoneTasks(data, {
-					doneHeading: this.settings.doneHeading,
-				});
+				const result = moveDoneTasks(data, this.moveOptions());
 				movedCount = result.movedBlockCount;
 				return result.changed ? result.content : data;
 			});
@@ -182,9 +188,7 @@ export default class DoneTaskPlugin extends Plugin {
 	private async dryRunActiveFile(file: TFile): Promise<void> {
 		try {
 			const original = await this.app.vault.read(file);
-			const result = moveDoneTasks(original, {
-				doneHeading: this.settings.doneHeading,
-			});
+			const result = moveDoneTasks(original, this.moveOptions());
 			const dryPath = this.dryRunPathFor(file);
 
 			const existing = this.app.vault.getAbstractFileByPath(dryPath);
@@ -208,6 +212,13 @@ export default class DoneTaskPlugin extends Plugin {
 			console.error("[done-task] dry-run failed", file.path, err);
 			new Notice(`Done Task dry-run failed for ${file.path} (see console)`);
 		}
+	}
+
+	private moveOptions(): { doneHeading: string; subtasks: SubtaskMode } {
+		return {
+			doneHeading: this.settings.doneHeading,
+			subtasks: this.settings.subtasks,
+		};
 	}
 
 	private dryRunPathFor(file: TFile): string {
@@ -256,6 +267,12 @@ export default class DoneTaskPlugin extends Plugin {
 						? value.trim()
 						: DEFAULT_SETTINGS.doneHeading;
 				break;
+			case "subtasks":
+				s.subtasks =
+					typeof value === "string" && value in SUBTASK_OPTIONS
+						? (value as SubtaskMode)
+						: DEFAULT_SETTINGS.subtasks;
+				break;
 			case "debounceMs": {
 				const n = typeof value === "number" ? value : Number(value);
 				s.debounceMs =
@@ -300,6 +317,39 @@ export default class DoneTaskPlugin extends Plugin {
 	}
 }
 
+/** Dropdown labels for the sub-task setting, keyed by stored value. */
+const SUBTASK_OPTIONS: Record<SubtaskMode, string> = {
+	"whole-tree": "Wait, then move the whole tree (default)",
+	individually: "Move each finished sub-task right away",
+};
+
+/**
+ * Description for the sub-task setting: a tiny example and what each choice
+ * does to it, so the difference is clear without reading the docs.
+ */
+function subtaskDescription(): DocumentFragment {
+	return createFragment((f) => {
+		f.appendText("What happens when only some sub-tasks of a task are ticked, for example:");
+		f.createEl("pre", {
+			text: "- [ ] Plan trip\n    - [x] Book flights\n    - [ ] Book hotel",
+		});
+		const list = f.createEl("ul");
+		const item = (label: string, text: string) => {
+			const li = list.createEl("li");
+			li.createEl("strong", { text: label });
+			li.appendText(text);
+		};
+		item(
+			"Wait, then move the whole tree: ",
+			'nothing moves yet. Once "Plan trip" and all its sub-tasks are ticked, they move together.',
+		);
+		item(
+			"Move each finished sub-task right away: ",
+			'"Book flights" moves now. "Plan trip" stays in place with "Book hotel" under it, and an unticked copy of "Plan trip" is put above "Book flights" in the archive. Sub-tasks finished later join that same copy, and when "Plan trip" itself is ticked, the copy is ticked too.',
+		);
+	});
+}
+
 const SETTING_TEXT = {
 	optInKey: {
 		name: "Opt-in frontmatter key",
@@ -308,6 +358,10 @@ const SETTING_TEXT = {
 	doneHeading: {
 		name: "Archive heading",
 		desc: 'Completed tasks are collected under this heading, for example "## Done" or "### Archive".',
+	},
+	subtasks: {
+		name: "Partly finished tasks",
+		desc: "What happens when only some sub-tasks of a task are ticked.",
 	},
 	autoProcess: {
 		name: "Process automatically on edit",
@@ -353,6 +407,16 @@ class DoneTaskSettingTab extends PluginSettingTab {
 						isValidDoneHeading(v)
 							? undefined
 							: 'Use a Markdown heading starting with 1-6 "#", for example "## Done".',
+				},
+			},
+			{
+				name: SETTING_TEXT.subtasks.name,
+				desc: subtaskDescription(),
+				aliases: ["sub-tasks", "subtasks", "nested tasks", "parent task"],
+				control: {
+					type: "dropdown",
+					key: "subtasks",
+					options: SUBTASK_OPTIONS,
 				},
 			},
 			{
@@ -416,6 +480,17 @@ class DoneTaskSettingTab extends PluginSettingTab {
 
 		text("optInKey");
 		text("doneHeading");
+		new Setting(containerEl)
+			.setName(SETTING_TEXT.subtasks.name)
+			.setDesc(subtaskDescription())
+			.addDropdown((d) =>
+				d
+					.addOptions(SUBTASK_OPTIONS)
+					.setValue(this.plugin.settings.subtasks)
+					.onChange(async (value) => {
+						await this.plugin.updateSetting("subtasks", value);
+					}),
+			);
 		toggle("autoProcess");
 		new Setting(containerEl)
 			.setName(SETTING_TEXT.debounceMs.name)
