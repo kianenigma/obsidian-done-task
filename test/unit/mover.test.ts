@@ -653,3 +653,195 @@ describe("moveDoneTasks — second move under a nested heading path", () => {
 		expect(moveDoneTasks(input).content).toContain("### Notes");
 	});
 });
+
+describe("moveDoneTasks — sub-task mode", () => {
+	const each = { subtasks: "individually" as const };
+	const partial = md(
+		"# Week",
+		"- [ ] parent",
+		"  - [x] sub 1",
+		"  - [ ] sub 2",
+		"  - [ ] sub 3",
+	);
+
+	it("leaves a partly done tree alone by default", () => {
+		expect(moveDoneTasks(partial).changed).toBe(false);
+		expect(moveDoneTasks(partial, { subtasks: "whole-tree" }).changed).toBe(false);
+	});
+
+	it("moves a finished sub-task under an open copy of its parent", () => {
+		const r = moveDoneTasks(partial, each);
+		expect(r.movedBlockCount).toBe(1);
+		expect(r.content).toBe(
+			md(
+				"# Week",
+				"- [ ] parent",
+				"  - [ ] sub 2",
+				"  - [ ] sub 3",
+				"",
+				"## Done",
+				"",
+				"# Week",
+				"- [ ] parent",
+				"  - [x] sub 1",
+			),
+		);
+		expect(moveDoneTasks(r.content, each).changed).toBe(false);
+	});
+
+	it("merges later sub-tasks into the same parent copy, then ticks it", () => {
+		let c = moveDoneTasks(partial, each).content;
+		c = moveDoneTasks(c.replace("[ ] sub 3", "[x] sub 3"), each).content;
+		c = moveDoneTasks(c.replace("[ ] sub 2", "[x] sub 2"), each).content;
+		expect(c).toBe(
+			md(
+				"# Week",
+				"- [ ] parent",
+				"",
+				"## Done",
+				"",
+				"# Week",
+				"- [ ] parent",
+				"  - [x] sub 1",
+				"  - [x] sub 3",
+				"  - [x] sub 2",
+			),
+		);
+		c = moveDoneTasks(c.replace("- [ ] parent\n\n", "- [x] parent ✅ 2026-12-09\n\n"), each)
+			.content;
+		expect(c).toBe(
+			md(
+				"# Week",
+				"",
+				"## Done",
+				"",
+				"# Week",
+				"- [x] parent ✅ 2026-12-09",
+				"  - [x] sub 1",
+				"  - [x] sub 3",
+				"  - [x] sub 2",
+			),
+		);
+	});
+
+	it("moves several finished sub-tasks of one parent under a single copy", () => {
+		const r = moveDoneTasks(
+			md("- [ ] parent", "  - [x] a", "  - [ ] b", "  - [x] c", "    - [x] c1"),
+			each,
+		);
+		expect(r.movedBlockCount).toBe(2);
+		expect(r.content).toBe(
+			md(
+				"- [ ] parent",
+				"  - [ ] b",
+				"",
+				"## Done",
+				"",
+				"- [ ] parent",
+				"  - [x] a",
+				"  - [x] c",
+				"    - [x] c1",
+			),
+		);
+	});
+
+	it("only moves a sub-task once its own sub-tasks are all done", () => {
+		const r = moveDoneTasks(
+			md("- [ ] parent", "  - [x] a", "    - [x] a1", "    - [ ] a2"),
+			each,
+		);
+		expect(r.content).toBe(
+			md(
+				"- [ ] parent",
+				"  - [x] a",
+				"    - [ ] a2",
+				"",
+				"## Done",
+				"",
+				"- [ ] parent",
+				"  - [x] a",
+				"    - [x] a1",
+			),
+		);
+		const r2 = moveDoneTasks(r.content.replace("[ ] a2", "[x] a2"), each);
+		expect(r2.content).toBe(
+			md(
+				"- [ ] parent",
+				"",
+				"## Done",
+				"",
+				"- [ ] parent",
+				"  - [x] a",
+				"    - [x] a1",
+				"    - [x] a2",
+			),
+		);
+	});
+
+	it("copies plain list items between the parent and the finished sub-task", () => {
+		const r = moveDoneTasks(
+			md("- [ ] parent", "  - notes", "    - [x] a", "    - [ ] b"),
+			each,
+		);
+		expect(r.content).toBe(
+			md(
+				"- [ ] parent",
+				"  - notes",
+				"    - [ ] b",
+				"",
+				"## Done",
+				"",
+				"- [ ] parent",
+				"  - notes",
+				"    - [x] a",
+			),
+		);
+	});
+
+	it("still moves fully done trees whole, and keeps separate recurring completions", () => {
+		const input = md(
+			"- [x] daily 🔁 every day ✅ 2026-12-09",
+			"",
+			"## Done",
+			"",
+			"- [x] daily 🔁 every day ✅ 2026-12-08",
+		);
+		expect(moveDoneTasks(input, each).content).toBe(
+			md(
+				"## Done",
+				"",
+				"- [x] daily 🔁 every day ✅ 2026-12-09",
+				"- [x] daily 🔁 every day ✅ 2026-12-08",
+			),
+		);
+	});
+
+	it("does not merge into an unrelated open task with different text", () => {
+		const input = md(
+			"- [ ] parent",
+			"  - [x] a",
+			"",
+			"## Done",
+			"",
+			"- [ ] other parent",
+			"  - [x] z",
+		);
+		expect(moveDoneTasks(input, each).content).toBe(
+			md(
+				"- [ ] parent",
+				"",
+				"## Done",
+				"",
+				"- [ ] parent",
+				"  - [x] a",
+				"- [ ] other parent",
+				"  - [x] z",
+			),
+		);
+	});
+
+	it("ignores finished sub-tasks inside a code block", () => {
+		const input = md("- [ ] parent", "  ```", "  - [x] not a task", "  ```");
+		expect(moveDoneTasks(input, each).changed).toBe(false);
+	});
+});

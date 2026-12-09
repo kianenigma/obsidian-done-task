@@ -137,6 +137,47 @@ describe("done-task plugin end-to-end", function () {
 		expect(after).toBe(["# Manual", "", "- [ ] keep", "", "## Done", "", "# Manual", "- [x] archive me", ""].join("\n"));
 	});
 
+	it("moves a finished sub-task on its own when the sub-task setting asks for it", async function () {
+		const body = [
+			"---",
+			"done-task: true",
+			"---",
+			"- [ ] parent",
+			"  - [x] child done",
+			"  - [ ] child open",
+			"",
+		].join("\n");
+
+		await browser.executeObsidian(async ({ app }, path, content) => {
+			await (app as any).plugins.plugins["done-task"].updateSetting("subtasks", "individually");
+			const file = app.vault.getAbstractFileByPath(path);
+			await app.vault.modify(file as any, content);
+		}, "Daily.md", body);
+
+		await browser.pause(1500);
+
+		const after = await browser.executeObsidian(async ({ app }, path) => {
+			await (app as any).plugins.plugins["done-task"].updateSetting("subtasks", "whole-tree");
+			return await app.vault.read(app.vault.getAbstractFileByPath(path) as any);
+		}, "Daily.md");
+
+		expect(after).toBe(
+			[
+				"---",
+				"done-task: true",
+				"---",
+				"- [ ] parent",
+				"  - [ ] child open",
+				"",
+				"## Done",
+				"",
+				"- [ ] parent",
+				"  - [x] child done",
+				"",
+			].join("\n"),
+		);
+	});
+
 	it("renders the settings tab", async function () {
 		const text = await browser.executeObsidian(async ({ app }) => {
 			const setting = (app as any).setting;
@@ -151,6 +192,7 @@ describe("done-task plugin end-to-end", function () {
 		for (const name of [
 			"Opt-in frontmatter key",
 			"Archive heading",
+			"Partly finished tasks",
 			"Process automatically on edit",
 			"Debounce delay (ms)",
 			"Show notice when tasks move",

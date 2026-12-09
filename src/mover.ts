@@ -16,6 +16,14 @@
  *     inside the block is `[x]`/`[X]`. Non-task lines inside the block do not
  *     affect done-ness.
  *
+ *     With `subtasks: "individually"`, a block that is not done may still give
+ *     up its finished parts: every sub-task that is ticked together with all of
+ *     its own sub-tasks moves on its own, and the open parent lines above it are
+ *     COPIED (not moved) so it keeps its place in the tree. Under `## Done`, a
+ *     copied parent is merged with an earlier copy of the same parent, so the
+ *     finished sub-tasks of one parent collect under a single copy of it. See
+ *     `mergeTree`.
+ *
  *  4. For every done block, we compute its heading PATH: the sequence of ATX
  *     headings (shallowest-first, closest per level) that lexically contains
  *     the block, with any `## Done` heading skipped. See `computeHeadingPath`.
@@ -60,13 +68,29 @@ export interface MoveResult {
 	movedBlockCount: number;
 }
 
+/**
+ * What to do with a task tree that is only partly done.
+ *
+ * - `whole-tree` (default): a task moves only once it and every sub-task under
+ *   it are done, and then the whole tree moves together.
+ * - `individually`: every finished sub-task moves as soon as it (and its own
+ *   sub-tasks) are done. Its unfinished parent stays where it is, and a copy of
+ *   the parent is kept above the sub-task under `## Done`.
+ */
+export type SubtaskMode = "whole-tree" | "individually";
+
 export interface MoveOptions {
 	/** The archive heading to collect done tasks under. Default: `## Done`. */
 	doneHeading?: string;
+	/** How to treat partly done task trees. Default: `whole-tree`. */
+	subtasks?: SubtaskMode;
 }
 
 /** Default archive heading, used when no option is supplied. */
 export const DEFAULT_DONE_HEADING = "## Done";
+
+/** Default sub-task mode, used when no option is supplied. */
+export const DEFAULT_SUBTASK_MODE: SubtaskMode = "whole-tree";
 
 interface BlockSpan {
 	start: number;
@@ -74,9 +98,21 @@ interface BlockSpan {
 }
 
 interface CandidateBlock {
-	span: BlockSpan;
+	/** Line ranges to remove from the note (sorted, non-overlapping). */
+	spans: BlockSpan[];
 	path: string[];
+	/** Lines to add under the archive heading. */
 	lines: string[];
+	/** Number of finished task trees this candidate carries. */
+	count: number;
+}
+
+/** A line plus the lines nested under it (by indent). Blank lines are leaves. */
+interface LineNode {
+	line: string;
+	start: number;
+	end: number;
+	children: LineNode[];
 }
 
 interface Group {
@@ -185,6 +221,7 @@ function findCandidateBlocks(
 	preLines: string[],
 	doneHeadingRe: RegExp,
 	inCodeFence: boolean[],
+	mode: SubtaskMode,
 ): CandidateBlock[] {
 	const out: CandidateBlock[] = [];
 	let i = 0;
@@ -204,16 +241,94 @@ function findCandidateBlocks(
 		const span = extractBlockSpan(preLines, i);
 		if (task.isDone && isBlockDone(preLines, span.start, span.end, inCodeFence)) {
 			out.push({
-				span,
+				spans: [span],
 				path: computeHeadingPath(preLines, i, doneHeadingRe, inCodeFence),
 				lines: preLines.slice(span.start, span.end + 1),
+				count: 1,
 			});
-			i = span.end + 1;
-		} else {
-			i = span.end + 1;
+		} else if (mode === "individually") {
+			const partial = extractFinishedSubtrees(preLines, span, inCodeFence);
+			if (partial) {
+				out.push({
+					...partial,
+					path: computeHeadingPath(preLines, i, doneHeadingRe, inCodeFence),
+				});
+			}
 		}
+		i = span.end + 1;
 	}
 	return out;
+}
+
+/** Parse `lines[from..to)` into a forest of indent-nested nodes. */
+function parseForest(lines: string[], from: number, to: number): LineNode[] {
+	const out: LineNode[] = [];
+	let i = from;
+	while (i < to) {
+		const line = lines[i] ?? "";
+		if (isBlank(line)) {
+			out.push({ line, start: i, end: i, children: [] });
+			i += 1;
+			continue;
+		}
+		const end = Math.min(extractBlockSpan(lines, i).end, to - 1);
+		out.push({ line, start: i, end, children: parseForest(lines, i + 1, end + 1) });
+		i = end + 1;
+	}
+	return out;
+}
+
+function flattenForest(nodes: LineNode[]): string[] {
+	const out: string[] = [];
+	const walk = (n: LineNode): void => {
+		out.push(n.line);
+		for (const c of n.children) walk(c);
+	};
+	for (const n of nodes) walk(n);
+	return out;
+}
+
+/**
+ * For a root block that is not done as a whole, find every sub-task that is
+ * done together with all of its own sub-tasks (the largest such trees only).
+ * Those trees are removed from the note; the lines above them in the tree (the
+ * open root, and any parent in between) are copied so the archive shows where
+ * each finished sub-task came from. Returns null when nothing is finished.
+ */
+function extractFinishedSubtrees(
+	lines: string[],
+	rootSpan: BlockSpan,
+	inCodeFence: boolean[],
+): Omit<CandidateBlock, "path"> | null {
+	const [root] = parseForest(lines, rootSpan.start, rootSpan.end + 1);
+	if (!root) return null;
+
+	const spans: BlockSpan[] = [];
+	const copied = new Set<number>();
+	const visit = (node: LineNode, chain: number[]): void => {
+		for (const child of node.children) {
+			if (isBlank(child.line)) continue;
+			const t = inCodeFence[child.start] ? null : parseTaskLine(child.line);
+			if (t?.isDone && isBlockDone(lines, child.start, child.end, inCodeFence)) {
+				spans.push({ start: child.start, end: child.end });
+				for (const idx of chain) copied.add(idx);
+			} else {
+				visit(child, [...chain, child.start]);
+			}
+		}
+	};
+	visit(root, [root.start]);
+	if (spans.length === 0) return null;
+
+	const out: string[] = [];
+	let s = 0;
+	for (let j = rootSpan.start; j <= rootSpan.end; j++) {
+		while (s < spans.length && (spans[s]?.end ?? 0) < j) s += 1;
+		const span = spans[s];
+		const inMoved = span !== undefined && span.start <= j && j <= span.end;
+		if (inMoved || copied.has(j)) out.push(lines[j] ?? "");
+	}
+	return { spans, lines: out, count: spans.length };
 }
 
 function exciseBlocks(lines: string[], spans: BlockSpan[]): string[] {
@@ -268,9 +383,56 @@ function parseMovedArea(
 	return { ordered, byKey };
 }
 
+/** A task line with its status and Tasks done date stripped, for matching. */
+function taskKey(line: string): string {
+	return line
+		.trim()
+		.replace(/^([-*+])\s+\[[^\]]\]/, "$1 [ ]")
+		.replace(/\s*\u2705\s*\d{4}-\d{2}-\d{2}/g, "")
+		.trimEnd();
+}
+
+/**
+ * True iff `incoming` is the same line of the same tree as `target`, so the
+ * two should become one. An open task (the copied parent of a finished
+ * sub-task) matches the same task in any state, which lets a parent that is
+ * finished later replace its open copy. Anything else must be an identical
+ * line that brings sub-items along: two separate completions of the same
+ * recurring task stay two lines.
+ */
+function canMergeInto(target: LineNode, incoming: LineNode): boolean {
+	if (isBlank(target.line) || isBlank(incoming.line)) return false;
+	if (getIndent(target.line) !== getIndent(incoming.line)) return false;
+	const t = parseTaskLine(target.line);
+	const inc = parseTaskLine(incoming.line);
+	if (t && inc && !t.isDone) return taskKey(target.line) === taskKey(incoming.line);
+	return (
+		(t === null) === (inc === null) &&
+		target.line.trimEnd() === incoming.line.trimEnd() &&
+		incoming.children.some((c) => !isBlank(c.line))
+	);
+}
+
+/**
+ * Merge `incoming` into the first matching node of `siblings`: take the newer
+ * line (an open parent may have been ticked since) and merge its children,
+ * appending the ones that are new. Returns false when nothing matches.
+ */
+function mergeTree(siblings: LineNode[], incoming: LineNode): boolean {
+	const target = siblings.find((s) => canMergeInto(s, incoming));
+	if (!target) return false;
+	target.line = incoming.line;
+	for (const child of incoming.children) {
+		if (isBlank(child.line)) continue;
+		if (!mergeTree(target.children, child)) target.children.push(child);
+	}
+	return true;
+}
+
 function mergeCandidatesIntoArea(
 	area: { ordered: Group[]; byKey: Map<string, Group> },
 	candidates: CandidateBlock[],
+	mergeParents: boolean,
 ): void {
 	// Bucket candidates by path key, preserving original file order within each bucket.
 	const buckets = new Map<string, { path: string[]; blocks: string[][] }>();
@@ -292,9 +454,23 @@ function mergeCandidatesIntoArea(
 			area.byKey.set(key, g);
 		}
 		const flattened: string[] = [];
-		for (const block of entry.blocks) flattened.push(...block);
+		let existing = g.content;
+		if (mergeParents) {
+			// A block whose root is already in this group (as an open copy from
+			// an earlier partial move) joins it instead of repeating the parent.
+			const forest = parseForest(existing, 0, existing.length);
+			let merged = false;
+			for (const block of entry.blocks) {
+				const [root] = parseForest(block, 0, block.length);
+				if (root && mergeTree(forest, root)) merged = true;
+				else flattened.push(...block);
+			}
+			if (merged) existing = flattenForest(forest);
+		} else {
+			for (const block of entry.blocks) flattened.push(...block);
+		}
 		// Prepend new blocks at top of the group's content.
-		g.content = [...flattened, ...g.content];
+		g.content = [...flattened, ...existing];
 	}
 }
 
@@ -359,6 +535,8 @@ function moveDoneTasksLf(content: string, options: MoveOptions): MoveResult {
 		? requested
 		: DEFAULT_DONE_HEADING;
 	const doneHeadingRe = buildDoneHeadingRe(doneHeading);
+	const mode: SubtaskMode =
+		options.subtasks === "individually" ? "individually" : DEFAULT_SUBTASK_MODE;
 
 	const { frontmatter, body } = splitFrontmatter(content);
 	const { lines } = splitBodyLines(body);
@@ -376,12 +554,15 @@ function moveDoneTasksLf(content: string, options: MoveOptions): MoveResult {
 	const movedAreaMask =
 		doneHeadingIdx >= 0 ? inCodeFence.slice(doneHeadingIdx + 1) : [];
 
-	const candidates = findCandidateBlocks(preLines, doneHeadingRe, preMask);
+	const candidates = findCandidateBlocks(preLines, doneHeadingRe, preMask, mode);
 	if (candidates.length === 0) {
 		return { changed: false, content, movedBlockCount: 0 };
 	}
 
-	const remaining = exciseBlocks(preLines, candidates.map((c) => c.span));
+	const remaining = exciseBlocks(
+		preLines,
+		candidates.flatMap((c) => c.spans),
+	);
 	const trimmedPre = (() => {
 		const t = [...remaining];
 		while (t.length > 0 && isBlank(t[t.length - 1] ?? "")) t.pop();
@@ -389,7 +570,7 @@ function moveDoneTasksLf(content: string, options: MoveOptions): MoveResult {
 	})();
 
 	const area = parseMovedArea(movedAreaLines, movedAreaMask);
-	mergeCandidatesIntoArea(area, candidates);
+	mergeCandidatesIntoArea(area, candidates, mode === "individually");
 	const emittedArea = emitMovedArea(area);
 
 	const assembled: string[] = [];
@@ -405,6 +586,6 @@ function moveDoneTasksLf(content: string, options: MoveOptions): MoveResult {
 	return {
 		changed: newContent !== content,
 		content: newContent,
-		movedBlockCount: candidates.length,
+		movedBlockCount: candidates.reduce((n, c) => n + c.count, 0),
 	};
 }
